@@ -12,6 +12,7 @@ from PyQt5.QtWidgets import (
 
 from tb4_voice_control.audio_capture import AudioRecorder
 from tb4_voice_control.command_parser import Intent
+from tb4_voice_control.delivery_config import load_delivery_config
 from tb4_voice_control.map_model import load_occupancy_map
 from tb4_voice_control.qt_workers import NavigationWorker, SpeechWorker
 from tb4_voice_control.region_validation import validate_semantic_map
@@ -321,6 +322,8 @@ def _parse_runtime_arguments(argv=None):
                         default=_default_config_path('regions.yaml'))
     parser.add_argument('--voice-config', type=Path,
                         default=_default_config_path('voice.yaml'))
+    parser.add_argument('--delivery-config', type=Path,
+                        default=_default_config_path('delivery.yaml'))
     ros_arguments = (list(sys.argv) if argv is None
                      else [sys.argv[0], *argv])
     from rclpy.utilities import remove_ros_args
@@ -340,6 +343,8 @@ def _validate_runtime_map(semantic_map, occupancy):
 def main(argv=None):
     """Initialize ROS and speech only for the console runtime."""
     arguments, ros_arguments = _parse_runtime_arguments(argv)
+    load_delivery_config(getattr(
+        arguments, 'delivery_config', _default_config_path('delivery.yaml')))
     semantic_map = load_regions(arguments.regions)
     occupancy = load_occupancy_map(semantic_map.map_yaml)
     _validate_runtime_map(semantic_map, occupancy)

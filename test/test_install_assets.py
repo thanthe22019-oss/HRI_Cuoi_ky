@@ -184,6 +184,7 @@ def test_setup_installs_runtime_and_submission_assets(monkeypatch, project_root)
         ('share/tb4_voice_control/maps', 'maps/map.pgm'),
         ('share/tb4_voice_control/config', 'config/regions.yaml'),
         ('share/tb4_voice_control/config', 'config/voice.yaml'),
+        ('share/tb4_voice_control/config', 'config/delivery.yaml'),
         ('share/tb4_voice_control/artifacts', 'artifacts/segmented_map.png'),
         ('share/tb4_voice_control/scripts', 'scripts/run_voice_control.sh'),
         ('share/tb4_voice_control/scripts', 'scripts/setup_speech_venv.sh'),
