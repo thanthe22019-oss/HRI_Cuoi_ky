@@ -5,9 +5,13 @@ from dataclasses import dataclass
 from enum import Enum
 import logging
 import threading
+import time
 from typing import Callable
 
-from tb4_voice_control.command_parser import CommandError, parse_command
+from tb4_voice_control.command_parser import CommandError, Intent, parse_command
+from tb4_voice_control.delivery import DeliveryState, DeliveryTask
+from tb4_voice_control.delivery_config import DeliveryConfig
+from tb4_voice_control.delivery_coordinator import DeliveryCoordinator, GestureEvent
 from tb4_voice_control.map_model import OccupancyMap
 from tb4_voice_control.regions import GoalPose, SemanticMap
 from tb4_voice_control.route_executor import CleanupState, RouteExecutor, RouteState
@@ -37,12 +41,15 @@ class RuntimeErrorInfo:
 class RuntimeController:
     """Apply one deterministic parser/planner/executor pipeline to all text."""
 
-    EVENTS = ('transcript', 'command', 'route', 'state', 'progress', 'error')
+    EVENTS = ('transcript', 'command', 'route', 'state', 'progress', 'error',
+              'delivery_state')
 
     def __init__(self, semantic_map: SemanticMap, occupancy: OccupancyMap,
                  navigation_backend, *,
                  current_pose: Callable[[], GoalPose | None] | None = None,
                  executor_factory=RouteExecutor,
+                 delivery_config: DeliveryConfig | None = None,
+                 delivery_coordinator_factory=DeliveryCoordinator,
                  pose_poll_timeout: float = 0.05):
         """Build the executor; callers must validate the semantic map against occupancy."""
         if pose_poll_timeout < 0:
@@ -61,11 +68,24 @@ class RuntimeController:
         self._inflight = {}
         self._state_lock = threading.Lock()
         self._state = RuntimeState.IDLE
+        self._mode_lock = threading.Lock()
+        self._active_mode = None
+        self._last_mode = None
         self._accepting = True
         self._executor = executor_factory(
             navigation_backend, semantic_map.regions,
             on_state=self._route_state_changed,
             on_progress=lambda progress: self._emit('progress', progress),
+        )
+        self.delivery_config = delivery_config or DeliveryConfig('home')
+        self._delivery = delivery_coordinator_factory(
+            navigation_backend, semantic_map.regions,
+            confirmation_timeout_seconds=self.delivery_config.confirmation_timeout_seconds,
+            on_state=self._delivery_state_changed,
+            on_progress=lambda progress: self._emit('progress', progress),
+            on_error=lambda error: self._report_error(
+                'delivery_error', f'Lỗi điều phối giao hàng: {error}',
+                preserve_state=True),
         )
 
     @property
@@ -77,7 +97,10 @@ class RuntimeController:
     @property
     def is_busy(self) -> bool:
         """Return whether command admission must remain disabled."""
-        return self.state in (RuntimeState.NAVIGATING, RuntimeState.CLEANING)
+        with self._mode_lock:
+            mode_busy = self._active_mode is not None
+        return mode_busy or self.state in (RuntimeState.NAVIGATING,
+                                           RuntimeState.CLEANING)
 
     @property
     def navigation_disabled(self) -> bool:
@@ -156,6 +179,14 @@ class RuntimeController:
         self._emit('command', command)
         if not self._admission_open():
             return
+        if command.intent is Intent.DELIVER:
+            route = ((command.source_id,) if command.source_id is not None else ()) + (
+                command.destination_id,)
+            self._emit('route', route)
+            if not self._admission_open():
+                return
+            self._start_delivery(command)
+            return
         try:
             current_id = self._current_region_id()
         except Exception as error:  # noqa: B902 - injected pose boundary
@@ -173,8 +204,14 @@ class RuntimeController:
         # Only the accepted executor's RUNNING notification changes state.
         # A terminal listener can submit while that worker is still returning.
         try:
+            if not self._reserve_mode('route'):
+                self._report_error('route_active',
+                                   'Một tác vụ đang chạy; hãy chờ hoàn tất hoặc nhấn Hủy.',
+                                   preserve_state=True)
+                return
             accepted = self._executor.start(route)
         except Exception as error:  # noqa: B902 - executor boundary
+            self._release_mode('route')
             self._report_error('nav2_error',
                                f'Không thể gửi lộ trình tới Nav2: {error}')
             return
@@ -182,6 +219,7 @@ class RuntimeController:
             self._executor.cancel()
             return
         if not accepted:
+            self._release_mode('route')
             self._report_error(
                 'route_active',
                 'Một lộ trình đang chạy; hãy chờ hoàn tất '
@@ -252,8 +290,16 @@ class RuntimeController:
             return self._accepting
 
     def cancel(self) -> None:
-        """Cancel cooperatively; the executor owns terminal state."""
-        self._executor.cancel()
+        """Cancel whichever admitted task currently owns navigation."""
+        with self._mode_lock:
+            mode = self._active_mode
+        if mode == 'delivery':
+            # DeliveryCoordinator.cancel() uses its last camera timestamp; runtime
+            # cancellation needs a fresh timestamp even before the first gesture.
+            self._delivery.on_gesture(
+                GestureEvent.closed_fist(time.monotonic()))
+        else:
+            self._executor.cancel()
 
     def force_abort_cleanup(self) -> bool:
         """Explicitly abandon local cleanup and retain an indeterminate error."""
@@ -266,8 +312,63 @@ class RuntimeController:
         return aborted
 
     def wait(self, timeout: float | None = None) -> bool:
-        """Bound shutdown joins using the executor's non-recursive wait API."""
-        return self._executor.wait(timeout)
+        """Join whichever mode currently owns the shared backend."""
+        with self._mode_lock:
+            mode = self._active_mode
+            mode = mode or self._last_mode
+        return self._delivery.wait(timeout) if mode == 'delivery' else self._executor.wait(timeout)
+
+    def on_gesture(self, event: GestureEvent) -> None:
+        """Forward a camera gesture to the delivery state machine."""
+        self._delivery.on_gesture(event)
+
+    def on_camera_health(self, healthy: bool) -> None:
+        """Forward camera health changes to delivery."""
+        self._delivery.on_camera_health(healthy)
+
+    def _reserve_mode(self, mode):
+        with self._mode_lock:
+            if self._active_mode is not None:
+                return False
+            self._active_mode = mode
+            self._last_mode = mode
+            return True
+
+    def _release_mode(self, mode):
+        with self._mode_lock:
+            if self._active_mode == mode:
+                self._active_mode = None
+
+    def _start_delivery(self, command):
+        """Validate delivery-only home config, then admit a shared-backend task."""
+        home_id = self.delivery_config.home_region_id
+        if home_id not in {region.id for region in self.semantic_map.regions}:
+            self._report_error('delivery_home_missing',
+                               f'Khu vực nhà {home_id!r} không có trong bản đồ.')
+            return
+        task = DeliveryTask(command.source_id, command.destination_id, home_id)
+        if not self._reserve_mode('delivery'):
+            self._report_error('route_active',
+                               'Một tác vụ đang chạy; hãy chờ hoàn tất hoặc nhấn Hủy.',
+                               preserve_state=True)
+            return
+        try:
+            accepted = self._delivery.start(task)
+        except Exception as error:
+            self._release_mode('delivery')
+            self._report_error('delivery_error',
+                               f'Không thể bắt đầu giao hàng: {error}')
+            return
+        if not accepted:
+            self._release_mode('delivery')
+            self._report_error('route_active',
+                               'Một tác vụ đang chạy; hãy chờ hoàn tất hoặc nhấn Hủy.',
+                               preserve_state=True)
+
+    def _delivery_state_changed(self, state):
+        if state in (DeliveryState.IDLE, DeliveryState.FAILED):
+            self._release_mode('delivery')
+        self._emit('delivery_state', state)
 
     def shutdown(self, timeout: float = 2.0) -> bool:
         """Request cancellation and wait no longer than the caller's budget."""
@@ -308,6 +409,9 @@ class RuntimeController:
             else:
                 self._report_error('nav2_failed',
                                    'Nav2 không hoàn thành được lộ trình.')
+        if route_state in (RouteState.SUCCEEDED, RouteState.CANCELED,
+                           RouteState.FAILED):
+            self._release_mode('route')
 
     def _set_state(self, state: RuntimeState) -> None:
         with self._state_lock:

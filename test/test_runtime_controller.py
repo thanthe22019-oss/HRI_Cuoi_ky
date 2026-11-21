@@ -1,11 +1,15 @@
 """Exercise the complete text-to-route runtime without ROS, Qt, or hardware."""
 
 import threading
+import time
 
 import numpy as np
 import pytest
 
 from tb4_voice_control.command_parser import Intent
+from tb4_voice_control.delivery import DeliveryState
+from tb4_voice_control.delivery_config import DeliveryConfig
+from tb4_voice_control.delivery_coordinator import GestureEvent
 from tb4_voice_control.map_model import MapMetadata, OccupancyMap
 from tb4_voice_control.regions import GoalPose, Region, SemanticMap
 from tb4_voice_control.route_executor import CleanupState, RouteState
@@ -192,6 +196,87 @@ def controller(tmp_path, backend=None, pose=GoalPose(20.0, 20.0, 0.0)):
     for name in events:
         instance.add_listener(name, events[name].append)
     return instance, backend, events
+
+
+def delivery_runtime(tmp_path, backend=None, *, home_present=True):
+    """Build the runtime with a configured home and delivery observers."""
+    semantic, occupancy = runtime_map(tmp_path)
+    if home_present:
+        home = Region('home', 'Nhà', ('nhà', 'home'), (7, 8, 9),
+                      ((0, 0), (4, 0), (4, 4), (0, 4)),
+                      GoalPose(2.0, 7.0, 0.0))
+        semantic = SemanticMap(1, semantic.map_yaml, semantic.frame_id,
+                               semantic.regions + (home,))
+    backend = backend or Backend()
+    events = {name: [] for name in RuntimeController.EVENTS}
+    events['delivery_state'] = []
+    runtime = RuntimeController(
+        semantic, occupancy, backend,
+        current_pose=lambda: GoalPose(20.0, 20.0, 0.0),
+        delivery_config=DeliveryConfig('home'))
+    for name in events:
+        runtime.add_listener(name, events[name].append)
+    return runtime, backend, events
+
+
+def wait_until(predicate, timeout=2):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.005)
+    return bool(predicate())
+
+
+def test_delivery_text_runs_pickup_dropoff_home(tmp_path):
+    runtime, backend, events = delivery_runtime(tmp_path)
+    runtime.process_text('giao hàng từ A đến B')
+    assert wait_until(lambda: backend.calls == ['a'])
+    runtime.on_gesture(GestureEvent.thumb_up(1))
+    assert wait_until(lambda: backend.calls == ['a', 'b'])
+    runtime.on_gesture(GestureEvent.thumb_up(2))
+    assert wait_until(lambda: backend.calls == ['a', 'b', 'home'])
+    assert runtime.wait(2)
+    assert events['command'][-1].intent is Intent.DELIVER
+    assert events['delivery_state'][-1] is DeliveryState.IDLE
+
+
+def test_missing_home_blocks_delivery_but_preserves_navigation(tmp_path):
+    runtime, backend, events = delivery_runtime(tmp_path, home_present=False)
+    runtime.process_text('giao hàng từ A đến B')
+    assert events['error'][-1].code == 'delivery_home_missing'
+    assert backend.calls == []
+    runtime.process_text('Đi từ A đến B')
+    assert runtime.wait(2)
+    assert backend.calls == ['a', 'b']
+
+
+def test_delivery_holds_global_gate_until_home_and_cancel_waits_for_home(tmp_path):
+    backend = Backend(block=True)
+    original_execute = backend.execute
+
+    def execute(region, cancel_event, on_progress):
+        if region.id == 'home':
+            backend.block = False
+        return original_execute(region, cancel_event, on_progress)
+
+    backend.execute = execute
+    runtime, _, events = delivery_runtime(tmp_path, backend=backend)
+    runtime.process_text('giao hàng từ A đến B')
+    assert backend.entered.wait(2)
+    runtime.process_text('Đi đến B')
+    assert events['error'][-1].code == 'route_active'
+    runtime.cancel()
+    assert runtime.wait(2)
+    assert backend.calls == ['a', 'home']
+
+
+def test_normal_from_to_keeps_two_leg_route_when_home_is_missing(tmp_path):
+    runtime, backend, events = delivery_runtime(tmp_path, home_present=False)
+    runtime.process_text('Đi từ A đến B')
+    assert runtime.wait(2)
+    assert events['command'][-1].intent is Intent.FROM_TO
+    assert backend.calls == ['a', 'b']
 
 
 def test_text_flows_through_parser_planner_and_ordered_executor(tmp_path):
