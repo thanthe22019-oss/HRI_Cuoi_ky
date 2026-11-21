@@ -28,12 +28,14 @@ class PendingBackend:
         self.allow_return = threading.Event()
         self.condition = threading.Condition()
         self.cleanup_state = CleanupState.QUIESCENT
+        self.cancel_observations = []
 
     def execute(self, region, cancel_event, on_progress):
         self.region_calls.append(region.id)
         if len(self.region_calls) > 1:
             return RouteState.SUCCEEDED
         self.entered.set()
+        self.cancel_observations.append(cancel_event.is_set())
         cancel_event.wait(1)
         with self.condition:
             if self.cleanup_state is CleanupState.QUIESCENT:
@@ -86,6 +88,59 @@ def test_pause_waits_for_cleanup_before_resume_goal():
     coordinator.cancel()
     backend.finish_successfully()
     assert coordinator.wait(1)
+
+
+def test_interrupt_between_action_dispatch_and_execute_is_not_lost():
+    backend = PendingBackend()
+    regions = tuple(SimpleNamespace(id=value) for value in ('a', 'b', 'home'))
+    coordinator = DeliveryCoordinator(backend, regions, confirmation_timeout_seconds=1)
+    navigate = coordinator._navigate
+
+    def interrupt_before_execute(region_id):
+        coordinator.on_gesture(GestureEvent.open_palm(1))
+        return navigate(region_id)
+
+    coordinator._navigate = interrupt_before_execute
+    assert coordinator.start(DeliveryTask(None, 'b', 'home'))
+    assert backend.entered.wait(1)
+    assert backend.cancel_observations == [True]
+    assert wait_until(lambda: backend.cleanup_state is CleanupState.PENDING)
+    assert backend.region_calls == ['b']
+    backend.confirm_cleanup()
+    assert wait_until(lambda: coordinator.state is DeliveryState.PAUSED)
+    coordinator.on_gesture(GestureEvent.thumb_up(2))
+    assert wait_until(lambda: backend.region_calls == ['b', 'b'])
+    backend.finish_successfully()
+    assert coordinator.wait(1)
+
+
+def test_camera_loss_during_navigation_waits_for_cleanup_before_resume():
+    coordinator, backend = coordinator_with_pending_cleanup()
+    assert coordinator.start(DeliveryTask(None, 'b', 'home'))
+    assert backend.entered.wait(1)
+    coordinator.on_camera_health(False)
+    assert wait_until(lambda: backend.cleanup_state is CleanupState.PENDING)
+    assert backend.region_calls == ['b']
+    backend.confirm_cleanup()
+    assert wait_until(lambda: coordinator.state is DeliveryState.PAUSED)
+    coordinator.on_camera_health(True)
+    coordinator.on_gesture(GestureEvent.thumb_up(1))
+    assert wait_until(lambda: backend.region_calls == ['b', 'b'])
+    backend.finish_successfully()
+    assert coordinator.wait(1)
+
+
+def test_fist_during_pending_cleanup_does_not_send_home_early():
+    coordinator, backend = coordinator_with_pending_cleanup()
+    assert coordinator.start(DeliveryTask(None, 'b', 'home'))
+    assert backend.entered.wait(1)
+    coordinator.on_gesture(GestureEvent.closed_fist(1))
+    assert wait_until(lambda: backend.cleanup_state is CleanupState.PENDING)
+    assert backend.region_calls == ['b']
+    backend.confirm_cleanup()
+    assert coordinator.wait(1)
+    assert backend.region_calls == ['b', 'home']
+    assert coordinator.state is DeliveryState.IDLE
 
 
 def test_fresh_thumb_advances_to_home_only_after_confirmations():

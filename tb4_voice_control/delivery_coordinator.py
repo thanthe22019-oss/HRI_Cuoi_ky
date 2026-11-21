@@ -152,6 +152,11 @@ class DeliveryCoordinator:
             if isinstance(action, WaitForGesture):
                 pending_actions.extend(self._wait_for_event())
             elif isinstance(action, (Navigate, ResumeNavigation)):
+                with self._condition:
+                    self._cancel_event = threading.Event()
+                    if any(isinstance(event, (OpenPalm, ClosedFist, CameraLost))
+                           for event in self._events):
+                        self._cancel_event.set()
                 pending_actions.extend(self._navigate(action.region_id))
             elif isinstance(action, (PauseNavigation, CancelNavigation)):
                 # The running backend call has returned before this action is handled.
@@ -162,11 +167,14 @@ class DeliveryCoordinator:
         self._set_state(self._machine.state)
 
     def _navigate(self, region_id):
-        self._cancel_event = threading.Event()
+        # The owner thread prepares this event at action dispatch. Input callbacks
+        # can therefore cancel the new leg even before execute() begins.
+        with self._condition:
+            cancel_event = self._cancel_event
         self._notify(self._on_progress, LegProgress(region_id))
         try:
             result = self._backend.execute(
-                self._regions[region_id], self._cancel_event,
+                self._regions[region_id], cancel_event,
                 lambda progress: self._notify(self._on_progress, progress))
         except Exception as error:
             self._notify(self._on_error, error)
