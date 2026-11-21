@@ -43,6 +43,19 @@ def test_from_to_grammar():
         Intent.FROM_TO, 'zone_a', 'zone_b')
 
 
+@pytest.mark.parametrize(('utterance', 'pickup', 'dropoff'), [
+    ('Giao hàng từ A đến B', 'zone_a', 'zone_b'),
+    ('Mang hàng đến B', None, 'zone_b'),
+    ('Mang tài liệu đến phòng thí nghiệm', None, 'zone_b'),
+    ('Giao đến B', None, 'zone_b'),
+])
+def test_delivery_grammar(utterance, pickup, dropoff):
+    """Delivery prefixes resolve the required dropoff and optional pickup."""
+    command = parse_command(utterance, semantic_map())
+    assert (command.intent, command.source_id, command.destination_id) == (
+        Intent.DELIVER, pickup, dropoff)
+
+
 def test_source_alias_containing_folded_connector_word():
     """A folded đèn inside the full source alias is not the separator."""
     room = Region('lamp_room', 'Phòng đèn', ('phòng đèn',), (7, 8, 9),

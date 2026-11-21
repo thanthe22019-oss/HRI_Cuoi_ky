@@ -12,6 +12,7 @@ class Intent(str, Enum):
 
     GO_TO = 'GO_TO'
     FROM_TO = 'FROM_TO'
+    DELIVER = 'DELIVER'
 
 
 @dataclass(frozen=True)
@@ -86,7 +87,8 @@ def _resolve_destination(span: str, aliases: dict[str, str]) -> str:
     return matches[0]
 
 
-def _parse_from_to(tokens: list[str], aliases: dict[str, str]) -> VoiceCommand:
+def _parse_source_to(tokens: list[str], aliases: dict[str, str],
+                     intent: Intent) -> VoiceCommand:
     """Accept exactly one complete source/destination separator reading."""
     interpretations = []
     errors = []
@@ -102,8 +104,8 @@ def _parse_from_to(tokens: list[str], aliases: dict[str, str]) -> VoiceCommand:
         except CommandError as error:
             errors.append(error)
             continue
-        interpretations.append(VoiceCommand(Intent.FROM_TO,
-                                            aliases[source], destination))
+        interpretations.append(
+            VoiceCommand(intent, aliases[source], destination))
     if len(interpretations) > 1:
         raise CommandError('ambiguous_command',
                            'Multiple complete source/destination readings')
@@ -116,10 +118,24 @@ def _parse_from_to(tokens: list[str], aliases: dict[str, str]) -> VoiceCommand:
     raise CommandError('unknown_region', 'Unknown source or destination region')
 
 
+def _parse_from_to(tokens: list[str], aliases: dict[str, str]) -> VoiceCommand:
+    """Accept the established navigation source/destination command."""
+    return _parse_source_to(tokens, aliases, Intent.FROM_TO)
+
+
 def parse_command(text: str, semantic_map: SemanticMap) -> VoiceCommand:
-    """Parse move-to or move-from-to commands without substring guessing."""
+    """Parse navigation or delivery commands without substring guessing."""
     aliases = _alias_index(semantic_map)
     tokens = normalize_text(text, strip_diacritics=True).split()
+    if tokens[:3] == ['giao', 'hang', 'tu']:
+        return _parse_source_to(tokens[3:], aliases, Intent.DELIVER)
+    for prefix in (['mang', 'hang', 'den'],
+                   ['mang', 'tai', 'lieu', 'den'],
+                   ['giao', 'den']):
+        if tokens[:len(prefix)] == prefix:
+            destination = _resolve_destination(' '.join(tokens[len(prefix):]),
+                                               aliases)
+            return VoiceCommand(Intent.DELIVER, None, destination)
     if not tokens or tokens[0] != 'di':
         raise CommandError('invalid_command', 'Unsupported navigation command')
     tokens = tokens[2:] if len(tokens) > 1 and tokens[1] == 'chuyen' else tokens[1:]
