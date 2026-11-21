@@ -31,17 +31,37 @@ def test_launch_starts_recognizer_not_direct_motion_controller(monkeypatch):
     def leaves(value):
         if isinstance(value, (list, tuple)):
             return [leaf for item in value for leaf in leaves(item)]
-        return [getattr(value, 'text', str(value))]
+        return [value]
 
-    rendered = ' '.join(
-        leaf for action in processes for part in action.cmd for leaf in leaves(part))
+    def launch_names(values):
+        return {
+            substitution.variable_name[0].text
+            for value in values for substitution in leaves(value)
+            if hasattr(substitution, 'variable_name')
+        }
+
+    gesture_process = next(
+        action for action in processes
+        if any('run_gesture_recognition.sh' in getattr(leaf, 'text', '')
+               for part in action.cmd for leaf in leaves(part)))
+    command_text = [
+        leaf.text for part in gesture_process.cmd for leaf in leaves(part)
+        if hasattr(leaf, 'text')
+    ]
+    command_launch_names = launch_names(gesture_process.cmd)
+    condition_launch_names = launch_names(
+        gesture_process.condition._IfCondition__predicate_expression)
+    all_commands = [
+        leaf.text for action in processes for part in action.cmd
+        for leaf in leaves(part) if hasattr(leaf, 'text')
+    ]
 
     assert declarations['start_gesture'][0].text == 'false'
-    assert {
-        'gesture_show_window', 'gesture_camera_index', 'gesture_model_path'
-    } <= declarations.keys()
-    assert 'run_gesture_recognition.sh' in rendered
-    assert 'robot_behavior_node' not in rendered
-    assert 'emotion_controller_node' not in rendered
-    assert 'camera_index:=' in rendered
-    assert 'model_path:=' in rendered
+    assert {'gesture_camera_index', 'gesture_model_path', 'gesture_config'} <= declarations.keys()
+    assert {'gesture_config', 'gesture_camera_index', 'gesture_model_path'} <= command_launch_names
+    assert condition_launch_names == {'start_gesture'}
+    assert '--config' in command_text
+    assert 'robot_behavior_node' not in all_commands
+    assert 'emotion_controller_node' not in all_commands
+    assert 'camera_index:=' in command_text
+    assert 'model_path:=' in command_text

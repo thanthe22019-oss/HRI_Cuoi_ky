@@ -61,8 +61,6 @@ def generate_launch_description():
                               choices=['true', 'false']),
         DeclareLaunchArgument('start_gesture', default_value='false',
                               choices=['true', 'false']),
-        DeclareLaunchArgument('gesture_show_window', default_value='false',
-                              choices=['true', 'false']),
         DeclareLaunchArgument('gesture_camera_index', default_value='0'),
         DeclareLaunchArgument('gesture_model_path',
                               default_value='.gesture-model/gesture_recognizer.task'),
