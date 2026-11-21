@@ -46,7 +46,9 @@ def decode_event(payload: str) -> GestureEvent:
         data = json.loads(payload)
     except (TypeError, json.JSONDecodeError) as exc:
         raise ValueError('invalid gesture event JSON') from exc
-    if not isinstance(data, dict) or data.get('version') != _EVENT_VERSION:
+    version = data.get('version') if isinstance(data, dict) else None
+    if (not isinstance(data, dict) or isinstance(version, bool) or
+            not isinstance(version, int) or version != _EVENT_VERSION):
         raise ValueError('unsupported gesture event version')
     try:
         event = GestureEvent(
@@ -84,6 +86,7 @@ class GestureEventGate:
         self.freshness_timeout = float(freshness_timeout)
         self._last_label = GestureLabel.NO_HAND
         self._sequence = 0
+        self._last_stamp = None
 
     def observe(self, label, now):
         """Return an event on a new actionable label edge, else None."""
@@ -91,6 +94,9 @@ class GestureEventGate:
             raise ValueError('label must be a GestureLabel')
         if isinstance(now, bool) or not isinstance(now, (int, float)) or not math.isfinite(now):
             raise ValueError('now must be finite')
+        if self._last_stamp is not None and now < self._last_stamp:
+            raise ValueError('now must be monotonic')
+        self._last_stamp = float(now)
         if label in (GestureLabel.NO_HAND, GestureLabel.UNKNOWN):
             self._last_label = label
             return None
@@ -101,7 +107,7 @@ class GestureEventGate:
         return GestureEvent(label, self._sequence, float(now), True)
 
     def observe_event(self, event, now):
-        """Admit only healthy, fresh, strictly newer events; otherwise ignore."""
+        """Admit one fresh edge per label; healthy release labels re-arm the gate."""
         try:
             _validate_event(event)
         except ValueError:
@@ -111,8 +117,16 @@ class GestureEventGate:
         age = float(now) - float(event.monotonic_stamp)
         if not event.source_healthy or age < 0 or age > self.freshness_timeout:
             return None
-        if event.sequence <= self._sequence:
+        if (event.sequence <= self._sequence or
+                (self._last_stamp is not None and
+                 event.monotonic_stamp < self._last_stamp)):
             return None
         self._sequence = event.sequence
+        self._last_stamp = float(event.monotonic_stamp)
+        if event.label in (GestureLabel.NO_HAND, GestureLabel.UNKNOWN):
+            self._last_label = event.label
+            return None
+        if event.label == self._last_label:
+            return None
         self._last_label = event.label
         return event

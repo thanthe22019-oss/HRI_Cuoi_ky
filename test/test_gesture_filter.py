@@ -2,7 +2,7 @@
 import pytest
 
 from tb4_voice_control.gesture_filter import GestureFilter
-from tb4_voice_control.gesture_protocol import GestureLabel
+from tb4_voice_control.gesture_protocol import GestureEventGate, GestureLabel
 
 
 def test_label_must_hold_for_three_tenths_before_acceptance():
@@ -40,3 +40,39 @@ def test_invalid_time_and_confidence_are_rejected():
         filter_.update(GestureLabel.THUMB_UP, float('nan'), 0.0)
     with pytest.raises(ValueError):
         filter_.update(GestureLabel.THUMB_UP, 0.8, float('inf'))
+
+
+def test_confidence_threshold_boundaries_are_inclusive():
+    cases = [
+        (GestureLabel.THUMB_UP, 0.55),
+        (GestureLabel.OPEN_PALM, 0.75),
+        (GestureLabel.CLOSED_FIST, 0.60),
+    ]
+    for label, threshold in cases:
+        filter_ = GestureFilter()
+        assert filter_.update(label, threshold, 0.0) is None
+        assert filter_.update(label, threshold, 0.3) is label
+
+
+def test_values_just_below_each_threshold_do_not_pass_hold():
+    cases = [
+        (GestureLabel.THUMB_UP, 0.55),
+        (GestureLabel.OPEN_PALM, 0.75),
+        (GestureLabel.CLOSED_FIST, 0.60),
+    ]
+    for label, threshold in cases:
+        filter_ = GestureFilter()
+        assert filter_.update(label, threshold - 0.001, 0.0) is None
+        assert filter_.update(label, threshold - 0.001, 0.3) is None
+
+
+def test_filter_repeats_stable_label_and_gate_provides_one_shot_protection():
+    filter_ = GestureFilter()
+    assert filter_.update(GestureLabel.THUMB_UP, 0.8, 0.0) is None
+    assert filter_.update(GestureLabel.THUMB_UP, 0.8, 0.3) is GestureLabel.THUMB_UP
+    assert filter_.update(GestureLabel.THUMB_UP, 0.8, 0.4) is GestureLabel.THUMB_UP
+
+    gate = GestureEventGate()
+    first = gate.observe(GestureLabel.THUMB_UP, 0.3)
+    assert first is not None
+    assert gate.observe(GestureLabel.THUMB_UP, 0.4) is None

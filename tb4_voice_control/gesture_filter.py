@@ -5,7 +5,7 @@ from tb4_voice_control.gesture_protocol import GestureLabel
 
 
 class GestureFilter:
-    """Require confidence and a stable label for the configured hold interval."""
+    """Return every frame's label after confidence and stable hold are met."""
 
     THUMB_THRESHOLD = 0.55
     GENERAL_THRESHOLD = 0.75
