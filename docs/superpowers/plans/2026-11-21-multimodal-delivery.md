@@ -25,7 +25,7 @@
 - Preserve GO_TO and FROM_TO behavior and all current test contracts.
 - Use config/regions.yaml as the sole semantic-map source; do not create zones.yaml.
 - Gemini API-only remains speech; do not add Faster-Whisper, Vosk, CUDA speech or credentials.
-- The home region must be present, free-space valid and map-validated before delivery admission.
+- The home region must be present, free-space valid and map-validated before delivery admission; its absence must not disable ordinary GO_TO/FROM_TO startup.
 - Nav2 is the sole motion owner. Do not launch robot_behavior_node or emotion_controller_node, and never publish /cmd_vel from delivery/gesture code.
 - OPEN_PALM is a controlled Nav2 pause, not a hardware emergency stop. Resume follows confirmed cleanup and sends a new goal.
 - Gesture dependencies live in .venv-gesture; Gemini remains .venv-speech. Never commit venvs, task model, recordings, video or keys.
@@ -68,14 +68,15 @@
 
 **Interfaces:**
 - Consumes: SemanticMap from regions.py and existing map validation.
-- Produces: DeliveryConfig(home_region_id: str, confirmation_timeout_seconds: float, navigation_timeout_seconds: float, camera_index: int, gesture_timeout_seconds: float) and load_delivery_config(path: Path, semantic_map: SemanticMap) -> DeliveryConfig.
+- Produces: DeliveryConfig(home_region_id: str, confirmation_timeout_seconds: float, navigation_timeout_seconds: float, camera_index: int, gesture_timeout_seconds: float), load_delivery_config(path: Path) -> DeliveryConfig, and validate_delivery_regions(config: DeliveryConfig, semantic_map: SemanticMap) -> None.
 
 - [ ] **Step 1: Write failing validation tests**
 
 ~~~python
-def test_unknown_home_is_rejected_before_runtime_start(tmp_path, semantic_map):
+def test_unknown_home_is_rejected_before_delivery_admission(tmp_path, semantic_map):
     with pytest.raises(ValueError, match='home_region_id'):
-        load_delivery_config(write_yaml(tmp_path, {'home_region_id': 'missing'}), semantic_map)
+        validate_delivery_regions(load_delivery_config(
+            write_yaml(tmp_path, {'home_region_id': 'missing'})), semantic_map)
 
 def test_non_positive_confirmation_timeout_is_rejected(tmp_path, semantic_map):
     with pytest.raises(ValueError, match='confirmation_timeout_seconds'):
@@ -91,13 +92,13 @@ Expected: FAIL because delivery_config does not exist.
 
 - [ ] **Step 3: Implement config loading and runtime preflight**
 
-Require finite positive timeouts, non-negative camera index and a known home ID. Install delivery.yaml with home, 30-second confirmation, 180-second leg, camera 0 and 0.75-second freshness defaults. Add --delivery-config to voice_app parsing and validate it before ROS/Nav2 construction.
+Require finite positive timeouts, non-negative camera index and a non-empty home ID. Install delivery.yaml with home, 30-second confirmation, 180-second leg, camera 0 and 0.75-second freshness defaults. Add --delivery-config to voice_app parsing. Validate map membership/free-space only when a DELIVER command is admitted, so ordinary navigation still starts before the operator creates home.
 
 - [ ] **Step 4: Verify and commit**
 
 Run: pytest -q test/test_delivery_config.py test/test_install_assets.py test/test_voice_app.py
 
-Expected: PASS; invalid config creates neither ROS nor backend.
+Expected: PASS; malformed configuration fails before ROS/backend startup, while a syntactically valid but missing home blocks only delivery admission.
 
 ~~~bash
 git add config/delivery.yaml tb4_voice_control/delivery_config.py tb4_voice_control/voice_app.py setup.py test/test_delivery_config.py
@@ -481,7 +482,7 @@ Run:
 
 ~~~bash
 source /opt/ros/humble/setup.bash
-export PYTHONPATH=.
+export PYTHONPATH=.:$PYTHONPATH
 export QT_QPA_PLATFORM=offscreen
 pytest -q
 ~~~
@@ -493,7 +494,7 @@ Expected: all non-optional tests pass; record exact totals.
 Run:
 
 ~~~bash
-PYTHONPATH=. .venv-speech/bin/python -m pytest -q test/test_speech_sdk.py --run-speech-sdk
+PYTHONPATH=.:$PYTHONPATH .venv-speech/bin/python -m pytest -q test/test_speech_sdk.py --run-speech-sdk
 ~~~
 
 Expected: PASS with MockTransport/synthetic key only; do not transmit audio or store a real key.
