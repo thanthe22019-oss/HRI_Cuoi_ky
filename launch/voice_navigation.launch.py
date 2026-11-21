@@ -18,6 +18,8 @@ def generate_launch_description():
     regions_file = os.path.join(share, 'config', 'regions.yaml')
     voice_config = os.path.join(share, 'config', 'voice.yaml')
     voice_wrapper = os.path.join(share, 'scripts', 'run_voice_control.sh')
+    gesture_wrapper = os.path.join(share, 'scripts', 'run_gesture_recognition.sh')
+    gesture_config = os.path.join(share, 'config', 'gesture.yaml')
 
     navigation = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(
@@ -41,11 +43,30 @@ def generate_launch_description():
         output='screen',
         condition=IfCondition(LaunchConfiguration('start_voice_ui')),
     )
+    gesture_runtime = ExecuteProcess(
+        cmd=[
+            gesture_wrapper,
+            '--config', LaunchConfiguration('gesture_config'),
+            '--ros-args', '-p',
+            ['camera_index:=', LaunchConfiguration('gesture_camera_index')],
+            '-p', ['model_path:=', LaunchConfiguration('gesture_model_path')],
+        ],
+        output='screen',
+        condition=IfCondition(LaunchConfiguration('start_gesture')),
+    )
     return LaunchDescription([
         DeclareLaunchArgument('start_nav2', default_value='true',
                               choices=['true', 'false']),
         DeclareLaunchArgument('start_voice_ui', default_value='true',
                               choices=['true', 'false']),
+        DeclareLaunchArgument('start_gesture', default_value='false',
+                              choices=['true', 'false']),
+        DeclareLaunchArgument('gesture_show_window', default_value='false',
+                              choices=['true', 'false']),
+        DeclareLaunchArgument('gesture_camera_index', default_value='0'),
+        DeclareLaunchArgument('gesture_model_path',
+                              default_value='.gesture-model/gesture_recognizer.task'),
+        DeclareLaunchArgument('gesture_config', default_value=gesture_config),
         DeclareLaunchArgument('use_sim_time', default_value='true',
                               choices=['true', 'false']),
         DeclareLaunchArgument('world', default_value='warehouse'),
@@ -56,4 +77,5 @@ def generate_launch_description():
         DeclareLaunchArgument('voice_config', default_value=voice_config),
         navigation,
         voice_runtime,
+        gesture_runtime,
     ])

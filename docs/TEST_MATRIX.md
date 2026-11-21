@@ -12,7 +12,8 @@ Trạng thái dùng hai nhóm tách biệt:
 | Geometry, vùng, parser, executor, UI offscreen | Xem số liệu mới trong `PROJECT_STATUS.md` | AUTOMATED PASS |
 | Build và ament tests | Xem số liệu mới trong `PROJECT_STATUS.md` | AUTOMATED PASS |
 | Generate Content trên google-genai 2.33.x | `.venv-speech/bin/python -m pytest -q test/test_speech_sdk.py --run-speech-sdk`: WAV inline, store=False, timeout, không continuation/retry; HTTP mock 200/429/5xx/network/timeout | AUTOMATED PASS (offline; không xác nhận dịch vụ thật) |
-| Installed assets + sáu entry point | manifest + installed share inspection | AUTOMATED PASS (2026-11-03) |
+| Installed assets + entry points | manifest + installed share inspection | AUTOMATED PASS (2026-11-03) |
+| Launch graph | `test/test_delivery_launch.py`: opt-in recognizer runner, camera/model parameters, no direct behavior/emotion controller | AUTOMATED PASS (checkout tests) |
 | CLI vùng/ảnh/voice help | 6/6 `--help`; validation + render | AUTOMATED PASS (2026-11-03) |
 
 ## Nghiệm thu phần cứng và simulation
@@ -30,6 +31,8 @@ Trạng thái dùng hai nhóm tách biệt:
 | 9 | Gemini API nhận 3 câu | transcript đúng + độ trễ từng yêu cầu với key thật | MANUAL/HARDWARE PENDING |
 | 10 | Micro push-to-talk | device list + ba lần thu | MANUAL/HARDWARE PENDING |
 | 11 | GitHub public + video | URL public/release | MANUAL/HARDWARE PENDING — auth/network |
+| 12 | Map Editor tạo home thật và validate regions | ảnh editor sau reload + validator exit 0 | MANUAL PENDING — chưa có GUI/operator session; `config/regions.yaml` chưa sửa |
+| 13 | Gesture camera + delivery workflow, `/cmd_vel` publisher inspection | topic verbose output + Nav2/Gazebo video | MANUAL/HARDWARE PENDING — chưa chạy thiết bị hoặc simulator trong phiên này |
 
 Báo cáo học thuật HTML/PDF: **DEFERRED / OUT OF CURRENT SCOPE** do yêu cầu nội
 dung đã thay đổi; không được suy diễn là đã hoàn tất từ các test runtime.

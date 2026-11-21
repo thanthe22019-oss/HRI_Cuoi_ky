@@ -129,6 +129,46 @@ Các argument khác gồm `world`, `map`, `rviz`, `regions_file` và
 use_sim_time:=false`. Sau khi simulation mở: undock, đặt **2D Pose Estimate**
 đúng trong RViz và chờ AMCL cùng `bt_navigator` active.
 
+### Thiết lập vùng home và bật gesture
+
+Sau khi build và source workspace, tạo `home` trực tiếp từ map trong Map Editor:
+
+```bash
+ros2 run tb4_voice_control map_editor config/regions.yaml
+ros2 run tb4_voice_control validate_regions config/regions.yaml
+```
+
+Vẽ polygon quanh vị trí home thực, tránh chồng lấn vùng khác; đặt goal ở vùng
+free-space, kiểm tra hướng rồi lưu. Chạy validator thành công trước khi demo.
+Không chỉnh tay hoặc đoán tọa độ: trong checkout này home thật chưa được ghi,
+nên Map Editor và validation thực vẫn **PENDING**.
+
+Gesture runtime dùng môi trường riêng và nhận dạng cử chỉ; nó chỉ phát
+`/detected_gesture`, trong khi điều khiển vận động thuộc Nav2. Cài môi trường
+recognizer sau khi ROS/workspace được build:
+
+```bash
+./scripts/setup_gesture_venv.sh
+ros2 launch tb4_voice_control voice_navigation.launch.py \
+  start_gesture:=true gesture_camera_index:=0 \
+  gesture_model_path:=.gesture-model/gesture_recognizer.task
+```
+
+Mặc định `start_gesture:=false`. Dùng `start_nav2:=false` nếu Nav2 đã chạy;
+giữ `use_sim_time` đồng nhất với Nav2. `gesture_config` mặc định trỏ tới
+`config/gesture.yaml`.
+
+Trước và trong demo, xác nhận publisher `/cmd_vel` chỉ thuộc stack điều hướng:
+
+```bash
+ros2 topic info /cmd_vel --verbose
+ros2 topic info /detected_gesture --verbose
+```
+
+Không launch `robot_behavior_node` từ dự án hand-gesture hoặc
+`emotion_controller_node` từ face-recognition: chúng phát `/cmd_vel` trực tiếp
+và xung đột với quyền điều khiển Nav2.
+
 ## Demo bằng giọng nói
 
 Giữ nút **Giữ để nói**, nói rồi thả. Ba lệnh bắt buộc:
@@ -164,7 +204,7 @@ config/                    regions.yaml, voice.yaml, goals.yaml
 docs/                      hướng dẫn demo, test matrix và evidence công khai
 launch/                    Nav2/SLAM baseline và voice_navigation.launch.py
 maps/                      Occupancy Grid gốc (.yaml + .pgm)
-scripts/                   tạo speech venv và chạy Voice Runtime UI
+scripts/                   setup speech/gesture venv và chạy các runtime
 tb4_voice_control/         geometry, editor, parser, speech, runtime, Nav2
 test/                      kiểm thử pytest/ament không cần GPU hay micro
 ```
