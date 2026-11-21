@@ -92,6 +92,32 @@ def test_tick_uses_the_confirmation_time_recorded_when_waiting_started():
     assert machine.apply(Tick(), 40) == (CancelNavigation(),)
 
 
+def test_thumb_up_at_or_after_deadline_cancels_instead_of_advancing():
+    """A confirmation at the deadline is already too late to advance."""
+    for confirmation_time in (40, 41):
+        machine = DeliveryMachine(confirmation_timeout_seconds=30)
+        machine.start(DeliveryTask(None, 'b', 'home'))
+        machine.apply(NavSucceeded(), 10)
+
+        assert machine.apply(ThumbUp(), confirmation_time) == (CancelNavigation(),)
+        assert machine.state is DeliveryState.CANCELED
+        assert machine.apply(NavCanceled(), confirmation_time + 1) == (Navigate('home'),)
+
+
+def test_camera_loss_pauses_home_navigation_and_thumb_resumes_home_goal():
+    """The return leg is active navigation and follows camera loss pause intent."""
+    machine = DeliveryMachine(30)
+    machine.start(DeliveryTask(None, 'b', 'home'))
+    machine.apply(NavSucceeded(), 1)
+    machine.apply(ThumbUp(), 2)
+    assert machine.state is DeliveryState.RETURN_HOME
+
+    assert machine.apply(CameraLost(), 3) == (PauseNavigation(),)
+    assert machine.state is DeliveryState.PAUSED
+    assert machine.apply(ThumbUp(), 4) == (ResumeNavigation('home'),)
+    assert machine.state is DeliveryState.RETURN_HOME
+
+
 def test_camera_loss_pauses_active_navigation_but_does_not_confirm_wait():
     """Camera loss pauses a leg and is inert while waiting for confirmation."""
     navigating = DeliveryMachine(30)

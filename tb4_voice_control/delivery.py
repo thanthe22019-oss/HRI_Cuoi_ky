@@ -175,7 +175,7 @@ class DeliveryMachine:
     def _apply_confirmation(self, event: DeliveryEvent, now: float) -> tuple[DeliveryAction, ...]:
         if isinstance(event, (ClosedFist, ConfirmationTimedOut)):
             return self._cancel_for_home()
-        if (isinstance(event, Tick) and self.confirmation_deadline is not None
+        if (isinstance(event, (Tick, ThumbUp)) and self.confirmation_deadline is not None
                 and now >= self.confirmation_deadline):
             return self._cancel_for_home()
         if not isinstance(event, ThumbUp):
@@ -196,8 +196,12 @@ class DeliveryMachine:
         assert self.task is not None
         self.state = self._paused_state
         self._paused_state = None
-        region_id = (self.task.pickup_id if self.state is DeliveryState.NAV_TO_PICKUP
-                     else self.task.dropoff_id)
+        if self.state is DeliveryState.NAV_TO_PICKUP:
+            region_id = self.task.pickup_id
+        elif self.state is DeliveryState.RETURN_HOME:
+            region_id = self.task.home_id
+        else:
+            region_id = self.task.dropoff_id
         assert region_id is not None
         return (ResumeNavigation(region_id),)
 
@@ -210,6 +214,10 @@ class DeliveryMachine:
         return (Navigate(self.task.home_id),)
 
     def _apply_return_home(self, event: DeliveryEvent) -> tuple[DeliveryAction, ...]:
+        if isinstance(event, CameraLost):
+            self._paused_state = DeliveryState.RETURN_HOME
+            self.state = DeliveryState.PAUSED
+            return (PauseNavigation(),)
         if isinstance(event, NavSucceeded):
             self.state = DeliveryState.IDLE
         elif isinstance(event, NavFailed):
