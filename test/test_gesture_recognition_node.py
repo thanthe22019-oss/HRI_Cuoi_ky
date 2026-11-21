@@ -1,10 +1,12 @@
 """Hardware-free tests for the recognition-only ROS adapter."""
+import hashlib
 import os
 from pathlib import Path
 import subprocess
 
 from tb4_voice_control.gesture_protocol import decode_event, GestureLabel
-from tb4_voice_control.gesture_recognition_node import GestureRecognitionNode
+from tb4_voice_control.gesture_recognition_node import (
+    _default_config_path, _resolve_model_paths, GestureRecognitionNode)
 
 
 class FakeCamera:
@@ -136,3 +138,74 @@ def test_runner_checks_ros_prerequisites_before_launching():
     assert result.returncode == 1
     assert 'Gesture prerequisite not found:' in result.stderr
     assert 'missing-ros-setup' in result.stderr
+
+
+def test_default_config_uses_ament_package_share(monkeypatch, tmp_path):
+    share = tmp_path / 'installed share'
+    config_dir = share / 'config'
+    config_dir.mkdir(parents=True)
+    config = config_dir / 'gesture.yaml'
+    config.touch()
+    import ament_index_python.packages
+    monkeypatch.setattr(
+        ament_index_python.packages, 'get_package_share_directory',
+        lambda package: str(share))
+    assert _default_config_path() == config
+
+
+def test_relative_model_assets_resolve_from_explicit_model_root(tmp_path):
+    config = tmp_path / 'share' / 'config' / 'gesture.yaml'
+    root = tmp_path / 'checkout with spaces'
+    paths = _resolve_model_paths(
+        config, root, '.gesture-model/recognizer.task',
+        '.gesture-model/recognizer.task.sha256')
+    assert paths == (
+        root / '.gesture-model' / 'recognizer.task',
+        root / '.gesture-model' / 'recognizer.task.sha256')
+
+
+def test_installed_runner_uses_workspace_root_and_passes_installed_config(tmp_path):
+    workspace = tmp_path / 'workspace with spaces'
+    package_prefix = workspace / 'install' / 'tb4_voice_control'
+    scripts = package_prefix / 'share' / 'tb4_voice_control' / 'scripts'
+    scripts.mkdir(parents=True)
+    package_share = scripts.parent
+    (package_share / 'config').mkdir()
+    (package_share / 'config' / 'gesture.yaml').touch()
+    (workspace / 'install' / 'setup.bash').write_text('')
+    ros_setup = tmp_path / 'ros setup.bash'
+    ros_setup.write_text('')
+    venv = workspace / '.venv-gesture'
+    (venv / 'bin').mkdir(parents=True)
+    (venv / 'bin' / 'activate').write_text('')
+    (venv / 'bin' / 'python').write_text(
+        '#!/bin/sh\necho /fake/gesture/site-packages\n')
+    (venv / 'bin' / 'python').chmod(0o755)
+    model_dir = workspace / '.gesture-model'
+    model_dir.mkdir()
+    model = model_dir / 'gesture_recognizer.task'
+    model.write_bytes(b'fake model')
+    digest = hashlib.sha256(model.read_bytes()).hexdigest()
+    (model_dir / 'gesture_recognizer.task.sha256').write_text(
+        f'{digest}  gesture_recognizer.task\n')
+    fake_bin = tmp_path / 'bin'
+    fake_bin.mkdir()
+    ros2 = fake_bin / 'ros2'
+    ros2.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+    ros2.chmod(0o755)
+    runner = scripts / 'run_gesture_recognition.sh'
+    runner.write_bytes((Path(__file__).resolve().parents[1] /
+                        'scripts' / runner.name).read_bytes())
+    (scripts / 'gesture_paths.sh').write_bytes(
+        (Path(__file__).resolve().parents[1] /
+         'scripts' / 'gesture_paths.sh').read_bytes())
+    result = subprocess.run(
+        ['bash', str(runner)],
+        capture_output=True, text=True,
+        env={**os.environ, 'TB4_VOICE_CONTROL_ROOT': '',
+             'ROS_SETUP': str(ros_setup), 'PATH': f'{fake_bin}:{os.environ["PATH"]}'})
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [
+        'run', 'tb4_voice_control', 'gesture_recognition', '--config',
+        str(package_share / 'config' / 'gesture.yaml'),
+        '--ros-args', '-p', f'model_root:={workspace}']

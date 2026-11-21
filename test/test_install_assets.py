@@ -191,6 +191,7 @@ def test_setup_installs_runtime_and_submission_assets(monkeypatch, project_root)
         ('share/tb4_voice_control/scripts', 'scripts/setup_speech_venv.sh'),
         ('share/tb4_voice_control/scripts', 'scripts/run_gesture_recognition.sh'),
         ('share/tb4_voice_control/scripts', 'scripts/setup_gesture_venv.sh'),
+        ('share/tb4_voice_control/scripts', 'scripts/gesture_paths.sh'),
         ('share/tb4_voice_control/docs', 'docs/DEMO.md'),
         ('share/tb4_voice_control/docs', 'docs/TEST_MATRIX.md'),
         ('share/tb4_voice_control/docs/evidence', 'docs/evidence/README.md'),

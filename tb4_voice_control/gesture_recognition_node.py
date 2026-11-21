@@ -131,12 +131,34 @@ def _load_config(path):
     return yaml.safe_load(Path(path).read_text(encoding='utf-8'))
 
 
+def _default_config_path():
+    """Find the installed package config, falling back to a source checkout."""
+    try:
+        from ament_index_python.packages import get_package_share_directory
+        return Path(get_package_share_directory('tb4_voice_control')) / 'config' / 'gesture.yaml'
+    except (ImportError, LookupError):
+        source_root = Path(__file__).resolve().parents[1]
+        if (source_root / 'setup.py').is_file():
+            return source_root / 'config' / 'gesture.yaml'
+        raise RuntimeError('cannot locate installed tb4_voice_control package share')
+
+
+def _resolve_model_paths(config_path, model_root=None, model_path=None,
+                         model_sha256_file=None):
+    """Resolve relative model files against one explicit model root."""
+    root = Path(model_root) if model_root else Path(config_path).resolve().parent.parent
+    model = Path(model_path or '.gesture-model/gesture_recognizer.task')
+    checksum = Path(model_sha256_file or
+                    '.gesture-model/gesture_recognizer.task.sha256')
+    return (model if model.is_absolute() else root / model,
+            checksum if checksum.is_absolute() else root / checksum)
+
+
 def main(args=None):
     """Run the ROS node using V4L2 and publish only /detected_gesture."""
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        '--config', default=str(Path(__file__).resolve().parents[1] /
-                                'config' / 'gesture.yaml'))
+        '--config', default=str(_default_config_path()))
     parsed, ros_args = parser.parse_known_args(args)
     import cv2
     import rclpy
@@ -150,15 +172,15 @@ def main(args=None):
         def __init__(self):
             super().__init__('gesture_recognition')
             self.declare_parameter('camera_index', config['camera_index'])
+            self.declare_parameter('model_root', str(Path(parsed.config).resolve().parent.parent))
             self.declare_parameter('model_path', config['model_path'])
+            self.declare_parameter('model_sha256_file', config['model_sha256_file'])
             publisher = self.create_publisher(String, '/detected_gesture', 10)
             camera_index = self.get_parameter('camera_index').value
-            model_path = Path(self.get_parameter('model_path').value)
-            if not model_path.is_absolute():
-                model_path = Path(__file__).resolve().parents[1] / model_path
-            model_hash_file = Path(config['model_sha256_file'])
-            if not model_hash_file.is_absolute():
-                model_hash_file = Path(__file__).resolve().parents[1] / model_hash_file
+            model_path, model_hash_file = _resolve_model_paths(
+                parsed.config, self.get_parameter('model_root').value,
+                self.get_parameter('model_path').value,
+                self.get_parameter('model_sha256_file').value)
             camera = recognizer = None
             try:
                 expected = model_hash_file.read_text(encoding='ascii').split()[0]

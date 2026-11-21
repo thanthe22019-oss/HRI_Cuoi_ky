@@ -2,14 +2,18 @@
 set -euo pipefail
 
 SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
-REPO_ROOT="$(cd "$(dirname "$SCRIPT_PATH")/.." && pwd)"
+SCRIPT_DIR="$(dirname "$SCRIPT_PATH")"
+source "$SCRIPT_DIR/gesture_paths.sh"
+gesture_resolve_paths "$SCRIPT_DIR"
+REPO_ROOT="$GESTURE_REPO_ROOT"
+PACKAGE_SHARE="$GESTURE_PACKAGE_SHARE"
 VENV_PATH="$REPO_ROOT/.venv-gesture"
 MODEL_DIR="$REPO_ROOT/.gesture-model"
 MODEL="$MODEL_DIR/gesture_recognizer.task"
 MODEL_URL="https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task"
 
 python3 -m venv --system-site-packages "$VENV_PATH"
-"$VENV_PATH/bin/python" -m pip install -r "$REPO_ROOT/requirements-gesture.txt"
+"$VENV_PATH/bin/python" -m pip install -r "$PACKAGE_SHARE/requirements-gesture.txt"
 mkdir -p "$MODEL_DIR"
 if [[ ! -s "$MODEL" ]]; then
     curl --fail --location --silent --show-error "$MODEL_URL" --output "$MODEL"
