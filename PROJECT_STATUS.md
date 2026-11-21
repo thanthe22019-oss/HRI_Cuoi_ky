@@ -1,5 +1,27 @@
 # TB4 Voice Control — Recovery Handoff
 
+## Multimodal delivery regression — 2026-11-21
+
+Current checkout: `feature/multimodal-delivery-core` in the isolated
+`multimodal-delivery-core` worktree. Task 10 automated proof is recorded in
+[`docs/evidence/automated-proof-2026-11-21.txt`](docs/evidence/automated-proof-2026-11-21.txt).
+
+- Portable suite: **382 passed, 12 skipped**, 2 inherited
+  SelectableGroups deprecation warnings. `ROS_HOME=/tmp/tb4-task10-ros` was
+  needed because the sandbox cannot write `/home/alex/.ros`; with that setting
+  all tests pass.
+- Offline SDK contract: **11 passed** using `../../.venv-speech`, synthetic
+  key and MockTransport only. No audio was transmitted and no real key was
+  used.
+- `colcon build`: 1 package finished. `colcon test`: **382 passed, 12
+  skipped**, 2 warnings; `colcon test-result --verbose`: 394 tests, 0 errors,
+  0 failures, 12 skipped. Colcon test also required a temporary `ROS_HOME`.
+- Gazebo/manual acceptance, live Gemini, camera, hardware, video, and UI
+  integration were **not run** and remain PENDING. Task 8 UI implementation is
+  still awaiting the external Antigravity track; the execution ledger records
+  “Antigravity is not connected in this session.” Map Editor home creation
+  remains operator work. No runtime PASS is inferred from automated tests.
+
 Updated 2026-11-10 (Asia/Ho_Chi_Minh). Active checkout:
 `/home/alex/Interaction/tb4_voice_control/.worktrees/gemini-transcribe-response`,
 branch `fix/gemini-transcribe-response`. The completed
