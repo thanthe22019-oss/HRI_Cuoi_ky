@@ -1,0 +1,200 @@
+"""Recognition-only MediaPipe adapter that emits versioned ROS events."""
+import argparse
+import hashlib
+from pathlib import Path
+import time
+
+from tb4_voice_control.gesture_filter import GestureFilter
+from tb4_voice_control.gesture_protocol import (
+    encode_event, GestureEvent, GestureEventGate, GestureLabel)
+
+
+class StringMessage:
+    """Small fallback message type for tests without ROS."""
+
+    def __init__(self, data=''):
+        self.data = data
+
+
+class _MemoryPublisher:
+    topic = '/detected_gesture'
+
+    def __init__(self):
+        self.messages = []
+
+    def publish(self, message):
+        self.messages.append(message)
+
+
+class GestureRecognitionNode:
+    """Turn camera frames into versioned events; this class has no motion API."""
+
+    def __init__(self, camera=None, recognizer=None, publisher=None, clock=time.monotonic,
+                 message_type=StringMessage, filter_=None, event_gate=None):
+        self.camera = camera
+        self.recognizer = recognizer
+        self.publisher = publisher or _MemoryPublisher()
+        self.clock = clock
+        self.message_type = message_type
+        self.filter = filter_ or GestureFilter()
+        self.event_gate = event_gate or GestureEventGate()
+        self._last_label = GestureLabel.NO_HAND
+        self._sequence = 0
+        self._closed = False
+
+    def has_publisher(self, topic):
+        """Return whether a publisher exists for the given topic."""
+        return topic == getattr(self.publisher, 'topic', None)
+
+    def process_frame(self):
+        """Classify one frame, returning false after a source failure."""
+        if self._closed:
+            return False
+        try:
+            ok, frame = self.camera.read()
+            if not ok or frame is None:
+                raise RuntimeError('camera read failed')
+            now = self.clock()
+            label, confidence = self.recognizer.recognize(frame, int(now * 1000))
+            if label in (GestureLabel.NO_HAND, GestureLabel.UNKNOWN):
+                self.filter.update(label, confidence, now)
+                if label != self._last_label:
+                    self._publish(GestureEvent(label, self._next_sequence(), now, True))
+                    self._last_label = label
+                self.event_gate.observe(label, now)
+                return True
+            stable = self.filter.update(label, confidence, now)
+            if stable is None:
+                return True
+            event = self.event_gate.observe(stable, now)
+            if event:
+                self._publish(GestureEvent(event.label, self._next_sequence(),
+                                           event.monotonic_stamp, event.source_healthy))
+                self._last_label = stable
+            return True
+        except Exception:
+            self._publish(GestureEvent(GestureLabel.UNKNOWN, self._next_sequence(),
+                                       self.clock(), False))
+            self.close()
+            return False
+
+    def _next_sequence(self):
+        self._sequence += 1
+        return self._sequence
+
+    def _publish(self, event):
+        self.publisher.publish(self.message_type(data=encode_event(event)))
+
+    def close(self):
+        """Release resources. Failure events are published by process_frame first."""
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            if self.recognizer is not None:
+                close = getattr(self.recognizer, 'close', None)
+                if close:
+                    close()
+        finally:
+            if self.camera is not None:
+                self.camera.release()
+
+
+class MediaPipeGestureRecognizer:
+    """Wrap the official MediaPipe Tasks video recognizer."""
+
+    def __init__(self, model_path):
+        import mediapipe as mp
+        options = mp.tasks.vision.GestureRecognizerOptions(
+            base_options=mp.tasks.BaseOptions(model_asset_path=str(model_path)),
+            running_mode=mp.tasks.vision.RunningMode.VIDEO, num_hands=1)
+        self._recognizer = mp.tasks.vision.GestureRecognizer.create_from_options(options)
+        self._mp = mp
+
+    def recognize(self, frame, timestamp_ms):
+        image = self._mp.Image(image_format=self._mp.ImageFormat.SRGB,
+                               data=frame[:, :, ::-1].copy())
+        result = self._recognizer.recognize_for_video(image, timestamp_ms)
+        if not result.gestures:
+            return GestureLabel.NO_HAND, 1.0
+        category = result.gestures[0][0]
+        labels = {'Thumb_Up': GestureLabel.THUMB_UP, 'Open_Palm': GestureLabel.OPEN_PALM,
+                  'Closed_Fist': GestureLabel.CLOSED_FIST}
+        return labels.get(category.category_name, GestureLabel.UNKNOWN), category.score
+
+    def close(self):
+        self._recognizer.close()
+
+
+def _load_config(path):
+    import yaml
+    return yaml.safe_load(Path(path).read_text(encoding='utf-8'))
+
+
+def main(args=None):
+    """Run the ROS node using V4L2 and publish only /detected_gesture."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        '--config', default=str(Path(__file__).resolve().parents[1] /
+                                'config' / 'gesture.yaml'))
+    parsed, ros_args = parser.parse_known_args(args)
+    import cv2
+    import rclpy
+    from rclpy.node import Node
+    from std_msgs.msg import String
+    config = _load_config(parsed.config)
+    rclpy.init(args=ros_args)
+
+    class RosGestureNode(Node):
+
+        def __init__(self):
+            super().__init__('gesture_recognition')
+            self.declare_parameter('camera_index', config['camera_index'])
+            self.declare_parameter('model_path', config['model_path'])
+            publisher = self.create_publisher(String, '/detected_gesture', 10)
+            camera_index = self.get_parameter('camera_index').value
+            model_path = Path(self.get_parameter('model_path').value)
+            if not model_path.is_absolute():
+                model_path = Path(__file__).resolve().parents[1] / model_path
+            model_hash_file = Path(config['model_sha256_file'])
+            if not model_hash_file.is_absolute():
+                model_hash_file = Path(__file__).resolve().parents[1] / model_hash_file
+            camera = recognizer = None
+            try:
+                expected = model_hash_file.read_text(encoding='ascii').split()[0]
+                actual = hashlib.sha256(model_path.read_bytes()).hexdigest()
+                if actual != expected:
+                    raise RuntimeError('gesture model SHA-256 mismatch')
+                camera = cv2.VideoCapture(camera_index, cv2.CAP_V4L2)
+                if not camera.isOpened():
+                    raise RuntimeError(f'cannot open V4L2 camera {camera_index}')
+                recognizer = MediaPipeGestureRecognizer(model_path)
+            except Exception:
+                publisher.publish(String(data=encode_event(GestureEvent(
+                    GestureLabel.UNKNOWN, 1, time.monotonic(), False))))
+                if recognizer is not None:
+                    recognizer.close()
+                if camera is not None:
+                    camera.release()
+                raise
+            self.adapter = GestureRecognitionNode(camera, recognizer, publisher,
+                                                  message_type=String)
+            self.timer = self.create_timer(0.03, self._tick)
+
+        def _tick(self):
+            if not self.adapter.process_frame():
+                self.destroy_node()
+
+        def destroy_node(self):
+            if hasattr(self, 'adapter'):
+                self.adapter.close()
+            return super().destroy_node()
+
+    node = None
+    try:
+        node = RosGestureNode()
+        rclpy.spin(node)
+    finally:
+        if node:
+            node.destroy_node()
+        rclpy.shutdown()

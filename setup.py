@@ -23,6 +23,7 @@ setup(
         (os.path.join('share', package_name, 'docs', 'evidence'),
             glob('docs/evidence/*')),
         (os.path.join('share', package_name), ['requirements-speech.txt']),
+        (os.path.join('share', package_name), ['requirements-gesture.txt']),
     ],
     install_requires=['setuptools'],
     zip_safe=True,
@@ -39,6 +40,7 @@ setup(
             'map_editor = tb4_voice_control.map_editor:main',
             'render_segmented_map = tb4_voice_control.map_render:main',
             'voice_control = tb4_voice_control.voice_app:main',
+            'gesture_recognition = tb4_voice_control.gesture_recognition_node:main',
         ],
     },
 )

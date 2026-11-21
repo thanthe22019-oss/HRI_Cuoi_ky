@@ -7,6 +7,8 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .venv-speech/
+.venv-gesture/
+.gesture-model/
 .speech-model-cache/
 .venv-yolo/
 *.egg-info/

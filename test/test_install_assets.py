@@ -178,6 +178,7 @@ def test_setup_installs_runtime_and_submission_assets(monkeypatch, project_root)
          'resource/tb4_voice_control'),
         ('share/tb4_voice_control', 'package.xml'),
         ('share/tb4_voice_control', 'requirements-speech.txt'),
+        ('share/tb4_voice_control', 'requirements-gesture.txt'),
         ('share/tb4_voice_control/launch', 'launch/tb4_nav2.launch.py'),
         ('share/tb4_voice_control/launch', 'launch/voice_navigation.launch.py'),
         ('share/tb4_voice_control/maps', 'maps/map.yaml'),
@@ -188,6 +189,8 @@ def test_setup_installs_runtime_and_submission_assets(monkeypatch, project_root)
         ('share/tb4_voice_control/artifacts', 'artifacts/segmented_map.png'),
         ('share/tb4_voice_control/scripts', 'scripts/run_voice_control.sh'),
         ('share/tb4_voice_control/scripts', 'scripts/setup_speech_venv.sh'),
+        ('share/tb4_voice_control/scripts', 'scripts/run_gesture_recognition.sh'),
+        ('share/tb4_voice_control/scripts', 'scripts/setup_gesture_venv.sh'),
         ('share/tb4_voice_control/docs', 'docs/DEMO.md'),
         ('share/tb4_voice_control/docs', 'docs/TEST_MATRIX.md'),
         ('share/tb4_voice_control/docs/evidence', 'docs/evidence/README.md'),
@@ -202,6 +205,7 @@ def test_setup_installs_runtime_and_submission_assets(monkeypatch, project_root)
         'map_editor = tb4_voice_control.map_editor:main',
         'render_segmented_map = tb4_voice_control.map_render:main',
         'voice_control = tb4_voice_control.voice_app:main',
+        'gesture_recognition = tb4_voice_control.gesture_recognition_node:main',
     }
 
 
