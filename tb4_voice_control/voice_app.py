@@ -12,6 +12,7 @@ from PyQt5.QtWidgets import (
 
 from tb4_voice_control.audio_capture import AudioRecorder
 from tb4_voice_control.command_parser import Intent
+from tb4_voice_control.delivery import DeliveryState, DeliveryTask
 from tb4_voice_control.delivery_config import load_delivery_config
 from tb4_voice_control.map_model import load_occupancy_map
 from tb4_voice_control.qt_workers import NavigationWorker, SpeechWorker
@@ -30,16 +31,18 @@ class VoiceControlWindow(QMainWindow):
     start_recording_requested = pyqtSignal()
     stop_recording_requested = pyqtSignal()
     text_requested = pyqtSignal(str)
+    gesture_requested = pyqtSignal(object)
     cancel_requested = pyqtSignal()
     adapter_error = pyqtSignal(str, str)
     speech_shutdown_requested = pyqtSignal()
+    navigation_shutdown_requested = pyqtSignal()
     force_abort_finished = pyqtSignal(int, bool)
 
     def __init__(self, controller: RuntimeController, recorder, transcriber, *,
                  sample_rate: int = 16000,
                  connection_status: str = 'Nav2 chưa kiểm tra',
                  speech_status: str = 'Gemini API chưa kiểm tra', shutdown_ros=None,
-                 shutdown_timeout_ms: int = 2000):
+                 shutdown_timeout_ms: int = 2000, gesture_node=None):
         """Construct widgets and two worker loops with injected adapters."""
         super().__init__()
         self._controller = controller
@@ -50,12 +53,14 @@ class VoiceControlWindow(QMainWindow):
         self._shutdown_retry_pending = False
         self._cleanup_epoch = 0
         self._force_abort_epoch = None
+        self._runtime_state = RuntimeState.IDLE
+        self._delivery_state = DeliveryState.IDLE
         self._region_names = {
             region.id: region.name
             for region in controller.semantic_map.regions
         }
         self.setWindowTitle('TurtleBot 4 — Điều hướng bằng giọng nói')
-        self.resize(760, 640)
+        self.resize(760, 680)
 
         self.connection_label = QLabel(connection_status)
         self.speech_label = QLabel(speech_status)
@@ -64,6 +69,12 @@ class VoiceControlWindow(QMainWindow):
         self.transcript_view.setPlaceholderText(
             'Bản ghi giọng nói sẽ xuất hiện ở đây')
         self.intent_label = QLabel('Chưa có lệnh')
+        self.delivery_task_label = QLabel('Chưa có nhiệm vụ giao hàng')
+        self.delivery_task_label.setWordWrap(True)
+        self.task_label = self.delivery_task_label
+        self.delivery_label = QLabel('Sẵn sàng giao hàng')
+        self.delivery_label.setWordWrap(True)
+        self.delivery_state_label = self.delivery_label
         self.route_list = QLabel('Chưa có lộ trình')
         self.route_list.setWordWrap(True)
         self.leg_label = QLabel('Chưa có chặng đang chạy')
@@ -98,6 +109,8 @@ class VoiceControlWindow(QMainWindow):
         command_group = QGroupBox('Lệnh và lộ trình')
         command_form = QFormLayout(command_group)
         command_form.addRow('Intent:', self.intent_label)
+        command_form.addRow('Nhiệm vụ giao hàng:', self.delivery_task_label)
+        command_form.addRow('Trạng thái giao hàng:', self.delivery_label)
         command_form.addRow('Hàng đợi:', self.route_list)
         command_form.addRow('Chặng hiện tại:', self.leg_label)
         command_form.addRow('Tiến độ:', self.progress_label)
@@ -129,17 +142,25 @@ class VoiceControlWindow(QMainWindow):
         self._speech_thread.start()
 
         self._navigation_thread = QThread(self)
-        self._navigation_worker = NavigationWorker(controller)
+        self._navigation_worker = NavigationWorker(
+            controller, gesture_node=gesture_node)
+        self.gesture_bridge = self._navigation_worker.gesture_bridge
         self._navigation_worker.moveToThread(self._navigation_thread)
+        self._navigation_thread.started.connect(self._navigation_worker.start)
         self.text_requested.connect(self._navigation_worker.process_text)
+        self.gesture_requested.connect(self._navigation_worker.receive_gesture)
         self.cancel_requested.connect(self._navigation_worker.cancel)
         self.adapter_error.connect(self._navigation_worker.report_error)
+        self.navigation_shutdown_requested.connect(
+            self._navigation_worker.shutdown)
         self._navigation_worker.transcript.connect(self._show_transcript)
         self._navigation_worker.command.connect(self._show_command)
         self._navigation_worker.route.connect(self._show_route)
         self._navigation_worker.state.connect(self._show_state)
         self._navigation_worker.progress.connect(self._show_progress)
         self._navigation_worker.error.connect(self._show_error)
+        self._navigation_worker.delivery_state.connect(
+            self._show_delivery_state)
         self._navigation_thread.start()
 
         self.record_button.pressed.connect(self.start_recording_requested.emit)
@@ -195,11 +216,36 @@ class VoiceControlWindow(QMainWindow):
                                              command.destination_id)
         if command.intent is Intent.GO_TO:
             text = f'GO_TO — đi đến {destination}'
+        elif command.intent is Intent.DELIVER:
+            home_id = getattr(
+                getattr(self._controller, 'delivery_config', None),
+                'home_region_id', 'home')
+            if command.source_id is not None:
+                source = self._region_names.get(
+                    command.source_id, command.source_id)
+                text = f'DELIVER — giao hàng từ {source} đến {destination}'
+            else:
+                text = f'DELIVER — giao hàng đến {destination}'
+            self._show_delivery_task(
+                DeliveryTask(command.source_id, command.destination_id, home_id))
         else:
             source = self._region_names.get(
                 command.source_id, command.source_id)
             text = f'FROM_TO — từ {source} đến {destination}'
         self.intent_label.setText(text)
+
+    def _show_delivery_task(self, task: DeliveryTask | None):
+        if task is None:
+            self.delivery_task_label.setText('Chưa có nhiệm vụ giao hàng')
+            return
+        dropoff = self._region_names.get(task.dropoff_id, task.dropoff_id)
+        home = self._region_names.get(task.home_id, task.home_id)
+        if task.pickup_id is not None:
+            pickup = self._region_names.get(task.pickup_id, task.pickup_id)
+            text = f'Lấy hàng: {pickup} → Giao hàng: {dropoff} → Về: {home}'
+        else:
+            text = f'Giao hàng: {dropoff} → Về: {home}'
+        self.delivery_task_label.setText(text)
 
     def _show_route(self, route):
         names = [self._region_names.get(identifier, identifier)
@@ -219,18 +265,32 @@ class VoiceControlWindow(QMainWindow):
         self.progress_label.setText(
             ' — '.join(details) or 'Đang gửi goal tới Nav2')
 
-    def _show_state(self, state: RuntimeState):
-        if state is RuntimeState.CLEANING:
-            self._cleanup_epoch += 1
-            self.force_abort_button.setEnabled(True)
-        navigating = state is RuntimeState.NAVIGATING
-        busy = (navigating or state is RuntimeState.CLEANING
+    def _refresh_controls(self):
+        delivery_active = self._delivery_state in (
+            DeliveryState.NAV_TO_PICKUP,
+            DeliveryState.WAIT_PICKUP_CONFIRM,
+            DeliveryState.NAV_TO_DROPOFF,
+            DeliveryState.PAUSED,
+            DeliveryState.WAIT_DROPOFF_CONFIRM,
+            DeliveryState.RETURN_HOME,
+        )
+        navigating = (
+            self._runtime_state is RuntimeState.NAVIGATING or delivery_active)
+        busy = (navigating or self._runtime_state is RuntimeState.CLEANING
                 or self._shutdown_started or self._controller.navigation_disabled)
         self.record_button.setEnabled(not busy)
         self.text_input.setEnabled(not busy)
         self.send_button.setEnabled(not busy)
-        self.cancel_button.setEnabled(navigating)
-        self.force_abort_button.setVisible(state is RuntimeState.CLEANING)
+        self.cancel_button.setEnabled(navigating and not self._shutdown_started)
+        self.force_abort_button.setVisible(
+            self._runtime_state is RuntimeState.CLEANING)
+
+    def _show_state(self, state: RuntimeState):
+        self._runtime_state = state
+        if state is RuntimeState.CLEANING:
+            self._cleanup_epoch += 1
+            self.force_abort_button.setEnabled(True)
+        self._refresh_controls()
         labels = {
             RuntimeState.IDLE: 'Sẵn sàng nhận lệnh',
             RuntimeState.NAVIGATING: 'Robot đang di chuyển',
@@ -240,6 +300,27 @@ class VoiceControlWindow(QMainWindow):
             RuntimeState.ERROR: 'Có lỗi — chưa gửi thêm goal',
         }
         self.status_label.setText(labels[state])
+
+    def _show_delivery_state(self, state: DeliveryState):
+        self._delivery_state = state
+        labels = {
+            DeliveryState.IDLE: 'Sẵn sàng giao hàng',
+            DeliveryState.NAV_TO_PICKUP: 'Đang di chuyển đến điểm lấy hàng',
+            DeliveryState.WAIT_PICKUP_CONFIRM: (
+                'Đang chờ xác nhận lấy hàng (THUMB_UP)'),
+            DeliveryState.NAV_TO_DROPOFF: 'Đang di chuyển đến điểm giao hàng',
+            DeliveryState.PAUSED: (
+                'Đã tạm dừng có kiểm soát — chờ THUMB_UP để tiếp tục'),
+            DeliveryState.WAIT_DROPOFF_CONFIRM: (
+                'Đang chờ xác nhận nhận hàng / giao hàng (THUMB_UP)'),
+            DeliveryState.RETURN_HOME: 'Đang về home (trạm chờ)',
+            DeliveryState.CANCELED: 'Đã hủy nhiệm vụ giao hàng',
+            DeliveryState.FAILED: 'Lỗi giao hàng — nhiệm vụ thất bại',
+        }
+        label = labels[state]
+        self.delivery_label.setText(label)
+        self.status_label.setText(label)
+        self._refresh_controls()
 
     def _show_error(self, error: RuntimeErrorInfo):
         valid = ', '.join(error.valid_regions)
@@ -259,8 +340,8 @@ class VoiceControlWindow(QMainWindow):
             self._speech_worker.close_admission()
             self._navigation_worker.close_admission()
             self.speech_shutdown_requested.emit()
+            self.navigation_shutdown_requested.emit()
             self._controller.cancel()
-            self._navigation_thread.quit()
         return self._try_finish_shutdown(wait=True)
 
     def _try_finish_shutdown(self, *, wait=False):
@@ -343,7 +424,7 @@ def _validate_runtime_map(semantic_map, occupancy):
 def main(argv=None):
     """Initialize ROS and speech only for the console runtime."""
     arguments, ros_arguments = _parse_runtime_arguments(argv)
-    load_delivery_config(getattr(
+    delivery_config = load_delivery_config(getattr(
         arguments, 'delivery_config', _default_config_path('delivery.yaml')))
     semantic_map = load_regions(arguments.regions)
     occupancy = load_occupancy_map(semantic_map.map_yaml)
@@ -358,7 +439,11 @@ def main(argv=None):
 
     rclpy.init(args=ros_arguments)
     backend = BasicNavigatorBackend(frame_id=semantic_map.frame_id)
-    controller = RuntimeController(semantic_map, occupancy, backend)
+    controller = RuntimeController(
+        semantic_map, occupancy, backend, delivery_config=delivery_config)
+    gesture_node = (
+        rclpy.create_node('tb4_voice_control_gesture_bridge')
+        if rclpy.ok() else None)
     recorder = AudioRecorder(
         sample_rate=int(config.get('sample_rate', 16000)),
         max_record_seconds=float(config.get('max_record_seconds', 15)),
@@ -376,17 +461,22 @@ def main(argv=None):
         if closed:
             return
         closed = True
+        if gesture_node is not None:
+            gesture_node.destroy_node()
         backend.navigator.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()
 
+    window_kwargs = {
+        'sample_rate': recorder.sample_rate,
+        'connection_status': 'Nav2: chờ localization / action server',
+        'speech_status': f'Gemini API — {transcriber.model}',
+        'shutdown_ros': shutdown_ros,
+    }
+    if gesture_node is not None:
+        window_kwargs['gesture_node'] = gesture_node
     window = VoiceControlWindow(
-        controller, recorder, transcriber,
-        sample_rate=recorder.sample_rate,
-        connection_status='Nav2: chờ localization / action server',
-        speech_status=f'Gemini API — {transcriber.model}',
-        shutdown_ros=shutdown_ros,
-    )
+        controller, recorder, transcriber, **window_kwargs)
     window.show()
     result = app.exec_()
     window.shutdown()

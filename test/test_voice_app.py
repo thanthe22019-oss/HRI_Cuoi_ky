@@ -10,7 +10,11 @@ from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QLabel, QMessageBox
 import pytest
 
-from tb4_voice_control.regions import GoalPose
+from tb4_voice_control.delivery import DeliveryState
+from tb4_voice_control.delivery_config import DeliveryConfig
+from tb4_voice_control.gesture_protocol import (
+    encode_event, GestureEvent, GestureLabel)
+from tb4_voice_control.regions import GoalPose, Region, SemanticMap
 from tb4_voice_control.route_executor import CleanupState, LegProgress, RouteState
 from tb4_voice_control.runtime_controller import RuntimeController
 from tb4_voice_control.speech import SpeechModelError, TranscriptionResult
@@ -608,3 +612,138 @@ def test_rejected_force_request_restores_cleanup_button(app, tmp_path, monkeypat
         backend.resolve()
         widget.close()
         wait_until(app, lambda: shutdown_calls == [True])
+
+
+def test_window_shows_waiting_pickup_and_pause(window):
+    """Delivery state transitions must render required Vietnamese labels."""
+    widget, _, _, _ = window
+    widget._show_delivery_state(DeliveryState.WAIT_PICKUP_CONFIRM)
+    assert 'xác nhận lấy hàng' in widget.delivery_label.text().lower()
+    assert 'chờ xác nhận lấy hàng' in widget.delivery_label.text().lower()
+
+    widget._show_delivery_state(DeliveryState.WAIT_DROPOFF_CONFIRM)
+    assert 'chờ xác nhận nhận hàng' in widget.delivery_label.text().lower()
+
+    widget._show_delivery_state(DeliveryState.PAUSED)
+    assert 'tạm dừng' in widget.delivery_label.text().lower()
+
+    widget._show_delivery_state(DeliveryState.RETURN_HOME)
+    assert 'đang về home' in widget.delivery_label.text().lower()
+
+    widget._show_delivery_state(DeliveryState.CANCELED)
+    assert 'hủy' in widget.delivery_label.text().lower()
+
+    widget._show_delivery_state(DeliveryState.FAILED)
+    assert 'lỗi' in widget.delivery_label.text().lower()
+
+    widget._show_delivery_state(DeliveryState.IDLE)
+
+
+def test_window_displays_delivery_task_and_gesture_confirmation_flow(
+        app, tmp_path):
+    """Delivery commands populate task/state fields and advance only on valid gestures."""
+    semantic, occupancy = runtime_map(tmp_path)
+    home = Region('home', 'Nhà', ('nhà', 'home'), (7, 8, 9),
+                  ((0, 0), (4, 0), (4, 4), (0, 4)),
+                  GoalPose(2.0, 7.0, 0.0))
+    semantic = SemanticMap(1, semantic.map_yaml, semantic.frame_id,
+                           semantic.regions + (home,))
+    backend = SuccessBackend()
+    runtime = RuntimeController(
+        semantic, occupancy, backend,
+        current_pose=lambda: GoalPose(2.0, 2.0, 0.0),
+        delivery_config=DeliveryConfig('home'),
+    )
+    shutdown_calls = []
+    widget = VoiceControlWindow(
+        runtime, Recorder(), Transcriber(), sample_rate=16000,
+        connection_status='Nav2 sẵn sàng',
+        speech_status='Gemini API — gemini-3.5-transcribe',
+        shutdown_ros=lambda: shutdown_calls.append(True),
+    )
+    now = 20.0
+    widget.gesture_bridge._clock = lambda: now
+    widget.show()
+    try:
+        widget.text_input.setText('Giao hàng từ A đến B')
+        QTest.mouseClick(widget.send_button, Qt.LeftButton)
+        wait_until(
+            app,
+            lambda: 'xác nhận lấy hàng' in widget.delivery_label.text().lower())
+        assert 'DELIVER' in widget.intent_label.text()
+        assert 'Khu vực A' in widget.delivery_task_label.text()
+        assert 'Phòng thí nghiệm' in widget.delivery_task_label.text()
+        assert 'Nhà' in widget.delivery_task_label.text()
+        assert not widget.record_button.isEnabled()
+        assert widget.cancel_button.isEnabled()
+
+        # Malformed, stale, and unhealthy events must not confirm pickup.
+        widget.gesture_requested.emit('{bad json')
+        widget.gesture_requested.emit(encode_event(
+            GestureEvent(GestureLabel.THUMB_UP, 1, 10.0, True)))
+        widget.gesture_requested.emit(encode_event(
+            GestureEvent(GestureLabel.THUMB_UP, 2, 19.8, False)))
+        app.processEvents()
+        assert backend.calls == ['a']
+        assert 'xác nhận lấy hàng' in widget.delivery_label.text().lower()
+
+        # Fresh healthy THUMB_UP confirms pickup and moves to dropoff wait.
+        widget.gesture_requested.emit(encode_event(
+            GestureEvent(GestureLabel.THUMB_UP, 3, 19.9, True)))
+        wait_until(
+            app,
+            lambda: 'chờ xác nhận nhận hàng' in widget.delivery_label.text().lower())
+        assert backend.calls == ['a', 'b']
+
+        # Release then fresh THUMB_UP confirms dropoff and returns home.
+        now = 20.2
+        widget.gesture_requested.emit(encode_event(
+            GestureEvent(GestureLabel.NO_HAND, 4, 20.2, True)))
+        now = 20.3
+        widget.gesture_requested.emit(encode_event(
+            GestureEvent(GestureLabel.THUMB_UP, 5, 20.3, True)))
+        wait_until(app, lambda: backend.calls == ['a', 'b', 'home'])
+        wait_until(app, lambda: widget.record_button.isEnabled())
+        assert not widget.cancel_button.isEnabled()
+    finally:
+        widget.close()
+        wait_until(app, lambda: shutdown_calls == [True])
+
+
+def test_gesture_subscription_and_spin_belong_to_navigation_worker_thread(
+        app, tmp_path):
+    """ROS subscription creation, spinning, and teardown run on the navigation thread."""
+    from test_gesture_runtime_bridge import FakeRosNode
+
+    semantic, occupancy = runtime_map(tmp_path)
+    runtime = RuntimeController(
+        semantic, occupancy, Backend(),
+        current_pose=lambda: GoalPose(2.0, 2.0, 0.0),
+    )
+    gesture_node = FakeRosNode()
+    shutdown_calls = []
+    widget = VoiceControlWindow(
+        runtime, Recorder(), Transcriber(), sample_rate=16000,
+        connection_status='Nav2 sẵn sàng',
+        speech_status='Gemini API — gemini-3.5-transcribe',
+        shutdown_ros=lambda: shutdown_calls.append(True),
+        gesture_node=gesture_node,
+    )
+    widget.show()
+    try:
+        ui_thread = widget.thread()
+        nav_thread = widget._navigation_thread
+        assert nav_thread is not ui_thread
+        assert widget._navigation_worker.thread() is nav_thread
+        assert widget.gesture_bridge.parent() is widget._navigation_worker
+        assert widget.gesture_bridge.thread() is nav_thread
+        assert widget._navigation_worker._spin_timer.thread() is nav_thread
+
+        wait_until(app, lambda: len(gesture_node.subscriptions) == 1)
+        wait_until(app, lambda: len(gesture_node.spin_threads) >= 2)
+        assert gesture_node.subscription_threads == [nav_thread]
+        assert all(thread is nav_thread for thread in gesture_node.spin_threads)
+    finally:
+        widget.close()
+        wait_until(app, lambda: shutdown_calls == [True])
+    assert len(gesture_node.destroyed) == 1
