@@ -322,6 +322,12 @@ class NavigationWorker(QObject):
         if self._accepting.is_set():
             self._controller.process_text(text)
 
+    @pyqtSlot(object, str)
+    def process_command(self, command, text):
+        """Send an explicitly confirmed command to the runtime."""
+        if self._accepting.is_set():
+            self._controller.process_command(command, text)
+
     @pyqtSlot(object)
     def receive_gesture(self, message) -> bool:
         """Forward a ROS gesture message or JSON string through the event gate."""

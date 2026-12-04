@@ -28,6 +28,7 @@ def test_voice_config_uses_only_gemini_settings(project_root):
         'provider': 'gemini', 'model': 'gemini-3.5-transcribe', 'language': 'vi',
         'request_timeout_seconds': 120, 'sample_rate': 16000,
         'max_record_seconds': 15,
+        'intent_model': 'gemini-2.5-flash', 'intent_timeout_seconds': 15,
     }
 
 

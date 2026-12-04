@@ -142,7 +142,28 @@ class RuntimeController:
             finally:
                 self._finish_operation()
 
-    def _process_admitted_text(self, transcript):
+    def process_command(self, command, transcript='') -> None:
+        """Admit a confirmed structured command through the normal runtime."""
+        from tb4_voice_control.intent_planner import IntentValidationError, validate_intent
+
+        with self._serialized_processing():
+            if not self._begin_operation():
+                return
+            try:
+                try:
+                    command = validate_intent({
+                        'intent': command.intent.value,
+                        'source_id': command.source_id,
+                        'destination_id': command.destination_id,
+                    }, self.semantic_map)
+                except (AttributeError, IntentValidationError):
+                    self._report_error('invalid_command', 'Lệnh không hợp lệ.')
+                    return
+                self._process_admitted_text(str(transcript or '').strip(), command)
+            finally:
+                self._finish_operation()
+
+    def _process_admitted_text(self, transcript, command=None):
         """Run one admitted command with callbacks outside admission state."""
         if not self._admission_open():
             return
@@ -171,11 +192,12 @@ class RuntimeController:
             self._report_error('empty_transcript',
                                'Không nhận được nội dung câu lệnh.')
             return
-        try:
-            command = parse_command(transcript, self.semantic_map)
-        except CommandError as error:
-            self._report_error(error.code, str(error))
-            return
+        if command is None:
+            try:
+                command = parse_command(transcript, self.semantic_map)
+            except CommandError as error:
+                self._report_error(error.code, str(error))
+                return
         self._emit('command', command)
         if not self._admission_open():
             return

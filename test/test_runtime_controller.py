@@ -6,7 +6,7 @@ import time
 import numpy as np
 import pytest
 
-from tb4_voice_control.command_parser import Intent
+from tb4_voice_control.command_parser import Intent, VoiceCommand
 from tb4_voice_control.delivery import DeliveryState
 from tb4_voice_control.delivery_config import DeliveryConfig
 from tb4_voice_control.delivery_coordinator import GestureEvent
@@ -79,6 +79,21 @@ class CleanupBackend(Backend):
         self.cleanup_state = CleanupState.FORCE_ABORTED
         self.release.set()
         return True
+
+
+def test_validated_command_uses_existing_navigation_pipeline(tmp_path):
+    """A confirmed structured command dispatches through the existing executor."""
+    runtime, backend, _ = controller(tmp_path)
+    runtime.process_command(VoiceCommand(Intent.GO_TO, None, 'b'), 'qua B')
+    assert runtime.wait(2)
+    assert backend.calls == ['b']
+
+
+def test_invalid_structured_command_never_dispatches(tmp_path):
+    """The runtime independently validates structured commands."""
+    runtime, backend, _ = controller(tmp_path)
+    runtime.process_command(VoiceCommand(Intent.GO_TO, None, 'missing'), 'x')
+    assert backend.calls == []
 
 
 def test_cleanup_state_disables_text_and_sends_zero_second_goals(tmp_path):

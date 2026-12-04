@@ -10,10 +10,12 @@ from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QLabel, QMessageBox
 import pytest
 
+from tb4_voice_control.command_parser import Intent, VoiceCommand
 from tb4_voice_control.delivery import DeliveryState
 from tb4_voice_control.delivery_config import DeliveryConfig
 from tb4_voice_control.gesture_protocol import (
     encode_event, GestureEvent, GestureLabel)
+from tb4_voice_control.intent_planner import IntentServiceError, IntentValidationError
 from tb4_voice_control.regions import GoalPose, Region, SemanticMap
 from tb4_voice_control.route_executor import CleanupState, LegProgress, RouteState
 from tb4_voice_control.runtime_controller import RuntimeController
@@ -136,6 +138,115 @@ class SuccessBackend(Backend):
         on_progress(LegProgress(region.id, distance_remaining=0.0,
                                 elapsed_seconds=1.0))
         return RouteState.SUCCEEDED
+
+
+def test_gemini_proposal_requires_confirmation(app, tmp_path, monkeypatch):
+    """The robot moves only after the operator confirms the Gemini proposal."""
+    semantic, occupancy = runtime_map(tmp_path)
+    backend = SuccessBackend()
+    runtime = RuntimeController(semantic, occupancy, backend,
+                                current_pose=lambda: GoalPose(2.0, 2.0, 0.0))
+    planner = SimpleNamespace(plan=lambda text, regions: VoiceCommand(Intent.GO_TO, None, 'b'))
+    answers = iter([QMessageBox.No, QMessageBox.Yes])
+    monkeypatch.setattr(QMessageBox, 'question', lambda *args: next(answers))
+    widget = VoiceControlWindow(runtime, Recorder(), Transcriber(), intent_planner=planner)
+    widget.show()
+    try:
+        widget.text_requested.emit('đến phòng thí nghiệm giúp tôi')
+        wait_until(app, lambda: 'hủy' in widget.status_label.text().lower())
+        assert backend.calls == []
+        widget.text_requested.emit('đến phòng thí nghiệm giúp tôi')
+        wait_until(app, lambda: backend.calls == ['b'])
+    finally:
+        widget.close()
+        wait_until(app, lambda: widget._shutdown_done)
+
+
+def test_late_planner_result_cannot_dispatch_after_close(app, tmp_path, monkeypatch):
+    """Closing while inference is in flight invalidates its result."""
+    semantic, occupancy = runtime_map(tmp_path)
+    backend = SuccessBackend()
+    runtime = RuntimeController(semantic, occupancy, backend,
+                                current_pose=lambda: GoalPose(2.0, 2.0, 0.0))
+    entered, release = threading.Event(), threading.Event()
+
+    def plan(text, regions):
+        entered.set()
+        release.wait(2)
+        return VoiceCommand(Intent.GO_TO, None, 'b')
+    monkeypatch.setattr(QMessageBox, 'question', lambda *args: QMessageBox.Yes)
+    widget = VoiceControlWindow(runtime, Recorder(), Transcriber(),
+                                intent_planner=SimpleNamespace(plan=plan))
+    widget.show()
+    widget.text_requested.emit('đi tới B')
+    assert entered.wait(2)
+    widget.close()
+    release.set()
+    wait_until(app, lambda: widget._shutdown_done)
+    app.processEvents()
+    assert backend.calls == []
+
+
+def test_cancel_pending_intent_ignores_late_result(app, tmp_path, monkeypatch):
+    """Canceling a network request invalidates its eventual proposal."""
+    semantic, occupancy = runtime_map(tmp_path)
+    backend = SuccessBackend()
+    runtime = RuntimeController(semantic, occupancy, backend,
+                                current_pose=lambda: GoalPose(2.0, 2.0, 0.0))
+    entered, release = threading.Event(), threading.Event()
+
+    def plan(text, regions):
+        entered.set()
+        release.wait(2)
+        return VoiceCommand(Intent.GO_TO, None, 'b')
+
+    monkeypatch.setattr(QMessageBox, 'question', lambda *args: QMessageBox.Yes)
+    widget = VoiceControlWindow(runtime, Recorder(), Transcriber(),
+                                intent_planner=SimpleNamespace(plan=plan))
+    widget.show()
+    try:
+        widget.text_requested.emit('đến B')
+        assert entered.wait(2)
+        assert widget.cancel_button.isEnabled()
+        QTest.mouseClick(widget.cancel_button, Qt.LeftButton)
+        widget.text_requested.emit('đến B lần nữa')
+        assert widget._intent_inflight
+        release.set()
+        wait_until(app, lambda: not widget._intent_inflight)
+        app.processEvents()
+        assert backend.calls == []
+    finally:
+        release.set()
+        widget.close()
+        wait_until(app, lambda: widget._shutdown_done)
+
+
+@pytest.mark.parametrize('error,expected', [
+    (IntentServiceError('offline'), ['b']),
+    (IntentValidationError('bad JSON'), []),
+])
+def test_fallback_only_for_service_failure(app, tmp_path, error, expected):
+    """Untrusted output cannot silently fall back to a different action."""
+    semantic, occupancy = runtime_map(tmp_path)
+    backend = SuccessBackend()
+    runtime = RuntimeController(semantic, occupancy, backend,
+                                current_pose=lambda: GoalPose(2.0, 2.0, 0.0))
+
+    def plan(text, regions):
+        raise error
+    widget = VoiceControlWindow(runtime, Recorder(), Transcriber(),
+                                intent_planner=SimpleNamespace(plan=plan))
+    widget.show()
+    try:
+        widget.text_requested.emit('Đi đến B')
+        if expected:
+            wait_until(app, lambda: backend.calls == expected)
+        else:
+            wait_until(app, lambda: bool(widget.error_label.text()))
+            assert backend.calls == []
+    finally:
+        widget.close()
+        wait_until(app, lambda: widget._shutdown_done)
 
 
 def make_window(tmp_path, backend=None, recorder=None, transcriber=None,

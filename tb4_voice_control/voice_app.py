@@ -14,6 +14,8 @@ from tb4_voice_control.audio_capture import AudioRecorder
 from tb4_voice_control.command_parser import Intent
 from tb4_voice_control.delivery import DeliveryState, DeliveryTask
 from tb4_voice_control.delivery_config import load_delivery_config
+from tb4_voice_control.intent_planner import (
+    GeminiIntentPlanner, IntentServiceError, IntentValidationError)
 from tb4_voice_control.map_model import load_occupancy_map
 from tb4_voice_control.qt_workers import NavigationWorker, SpeechWorker
 from tb4_voice_control.region_validation import validate_semantic_map
@@ -36,16 +38,24 @@ class VoiceControlWindow(QMainWindow):
     adapter_error = pyqtSignal(str, str)
     speech_shutdown_requested = pyqtSignal()
     navigation_shutdown_requested = pyqtSignal()
+    confirmed_command = pyqtSignal(object, str)
+    confirmed_fallback = pyqtSignal(str)
+    intent_result = pyqtSignal(int, str, object, str)
     force_abort_finished = pyqtSignal(int, bool)
 
     def __init__(self, controller: RuntimeController, recorder, transcriber, *,
                  sample_rate: int = 16000,
                  connection_status: str = 'Nav2 chưa kiểm tra',
                  speech_status: str = 'Gemini API chưa kiểm tra', shutdown_ros=None,
-                 shutdown_timeout_ms: int = 2000, gesture_node=None):
+                 shutdown_timeout_ms: int = 2000, gesture_node=None,
+                 intent_planner=None):
         """Construct widgets and two worker loops with injected adapters."""
         super().__init__()
         self._controller = controller
+        self._intent_planner = intent_planner
+        self._intent_epoch = 0
+        self._intent_pending = False
+        self._intent_inflight = False
         self._shutdown_ros = shutdown_ros or (lambda: None)
         self._shutdown_timeout_ms = max(1, int(shutdown_timeout_ms))
         self._shutdown_started = False
@@ -147,7 +157,13 @@ class VoiceControlWindow(QMainWindow):
         self.gesture_bridge = self._navigation_worker.gesture_bridge
         self._navigation_worker.moveToThread(self._navigation_thread)
         self._navigation_thread.started.connect(self._navigation_worker.start)
-        self.text_requested.connect(self._navigation_worker.process_text)
+        if intent_planner is None:
+            self.text_requested.connect(self._navigation_worker.process_text)
+        else:
+            self.text_requested.connect(self._start_intent)
+        self.intent_result.connect(self._finish_intent)
+        self.confirmed_command.connect(self._navigation_worker.process_command)
+        self.confirmed_fallback.connect(self._navigation_worker.process_text)
         self.gesture_requested.connect(self._navigation_worker.receive_gesture)
         self.cancel_requested.connect(self._navigation_worker.cancel)
         self.adapter_error.connect(self._navigation_worker.report_error)
@@ -167,7 +183,7 @@ class VoiceControlWindow(QMainWindow):
         self.record_button.released.connect(self.stop_recording_requested.emit)
         self.send_button.clicked.connect(self._submit_text)
         self.text_input.returnPressed.connect(self._submit_text)
-        self.cancel_button.clicked.connect(self.cancel_requested.emit)
+        self.cancel_button.clicked.connect(self._cancel)
         self.force_abort_button.clicked.connect(self._force_abort)
         self.force_abort_finished.connect(self._force_abort_finished)
 
@@ -200,6 +216,75 @@ class VoiceControlWindow(QMainWindow):
 
     def _submit_text(self):
         self.text_requested.emit(self.text_input.text())
+
+    def _cancel(self):
+        if self._intent_pending:
+            self._intent_epoch += 1
+            self._intent_pending = False
+            self.status_label.setText('Đã hủy lệnh.')
+            self._refresh_controls()
+        else:
+            self.cancel_requested.emit()
+
+    def _start_intent(self, text):
+        if self._shutdown_started or self._intent_inflight or self._controller.is_busy:
+            return
+        text = str(text or '').strip()
+        if not text:
+            self.adapter_error.emit('empty_transcript', 'Không nhận được câu lệnh.')
+            return
+        self._intent_epoch += 1
+        epoch = self._intent_epoch
+        self._intent_pending = True
+        self._intent_inflight = True
+        self._show_transcript(text)
+        self.status_label.setText('Đang phân tích câu lệnh...')
+        self._refresh_controls()
+
+        def infer():
+            try:
+                command = self._intent_planner.plan(text, self._controller.semantic_map)
+                kind = 'proposal'
+            except IntentServiceError:
+                command, kind = None, 'fallback'
+            except IntentValidationError:
+                command, kind = None, 'invalid'
+            except Exception:
+                command, kind = None, 'invalid'
+            try:
+                self.intent_result.emit(epoch, text, command, kind)
+            except RuntimeError:
+                pass  # Window was destroyed while the request was in flight.
+
+        threading.Thread(target=infer, daemon=True).start()
+
+    def _finish_intent(self, epoch, text, command, kind):
+        self._intent_inflight = False
+        if self._shutdown_started or epoch != self._intent_epoch:
+            if not self._shutdown_started:
+                self._refresh_controls()
+            return
+        self._intent_pending = False
+        self._refresh_controls()
+        if kind == 'fallback':
+            self.status_label.setText('Gemini không khả dụng; dùng bộ lệnh cơ bản.')
+            self.confirmed_fallback.emit(text)
+            return
+        if kind != 'proposal':
+            self.adapter_error.emit('invalid_command',
+                                    'Không hiểu rõ lệnh hoặc khu vực; vui lòng nói lại.')
+            return
+        source = self._region_names.get(command.source_id, command.source_id or 'vị trí hiện tại')
+        destination = self._region_names.get(command.destination_id, command.destination_id)
+        response = QMessageBox.question(
+            self, 'Xác nhận lệnh',
+            f'{command.intent.value}\nTừ: {source}\nĐến: {destination}\nThực hiện?',
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if (response == QMessageBox.Yes and not self._shutdown_started
+                and epoch == self._intent_epoch):
+            self.confirmed_command.emit(command, text)
+        else:
+            self.status_label.setText('Đã hủy lệnh.')
 
     def _recording_changed(self, recording):
         label = 'Thả để nhận dạng' if recording else 'Giữ để nói'
@@ -276,12 +361,13 @@ class VoiceControlWindow(QMainWindow):
         )
         navigating = (
             self._runtime_state is RuntimeState.NAVIGATING or delivery_active)
-        busy = (navigating or self._runtime_state is RuntimeState.CLEANING
+        busy = (navigating or self._intent_inflight or self._runtime_state is RuntimeState.CLEANING
                 or self._shutdown_started or self._controller.navigation_disabled)
         self.record_button.setEnabled(not busy)
         self.text_input.setEnabled(not busy)
         self.send_button.setEnabled(not busy)
-        self.cancel_button.setEnabled(navigating and not self._shutdown_started)
+        self.cancel_button.setEnabled(
+            (navigating or self._intent_pending) and not self._shutdown_started)
         self.force_abort_button.setVisible(
             self._runtime_state is RuntimeState.CLEANING)
 
@@ -333,6 +419,8 @@ class VoiceControlWindow(QMainWindow):
             return True
         if not self._shutdown_started:
             self._shutdown_started = True
+            self._intent_epoch += 1
+            self._intent_pending = False
             self.record_button.setEnabled(False)
             self.text_input.setEnabled(False)
             self.send_button.setEnabled(False)
@@ -441,6 +529,9 @@ def main(argv=None):
     backend = BasicNavigatorBackend(frame_id=semantic_map.frame_id)
     controller = RuntimeController(
         semantic_map, occupancy, backend, delivery_config=delivery_config)
+    intent_planner = GeminiIntentPlanner(
+        model=str(config.get('intent_model', 'gemini-2.5-flash')),
+        timeout=float(config.get('intent_timeout_seconds', 15)))
     gesture_node = (
         rclpy.create_node('tb4_voice_control_gesture_bridge')
         if rclpy.ok() else None)
@@ -472,6 +563,7 @@ def main(argv=None):
         'connection_status': 'Nav2: chờ localization / action server',
         'speech_status': f'Gemini API — {transcriber.model}',
         'shutdown_ros': shutdown_ros,
+        'intent_planner': intent_planner,
     }
     if gesture_node is not None:
         window_kwargs['gesture_node'] = gesture_node
