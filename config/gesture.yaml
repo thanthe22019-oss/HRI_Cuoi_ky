@@ -2,4 +2,5 @@ camera_index: 0
 model_path: .gesture-model/gesture_recognizer.task
 model_sha256_file: .gesture-model/gesture_recognizer.task.sha256
 debounce_seconds: 0.3
+open_palm_threshold: 0.55
 event_freshness_seconds: 0.75

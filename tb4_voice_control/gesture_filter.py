@@ -12,23 +12,30 @@ class GestureFilter:
     STOP_THRESHOLD = 0.60
     HOLD_SECONDS = 0.3
 
-    def __init__(self, hold_seconds=HOLD_SECONDS):
+    def __init__(self, hold_seconds=HOLD_SECONDS, open_palm_threshold=GENERAL_THRESHOLD):
         if (isinstance(hold_seconds, bool) or
                 not isinstance(hold_seconds, (int, float)) or
                 not math.isfinite(hold_seconds) or hold_seconds <= 0):
             raise ValueError('hold_seconds must be finite and positive')
         self.hold_seconds = float(hold_seconds)
+        if (isinstance(open_palm_threshold, bool) or
+                not isinstance(open_palm_threshold, (int, float)) or
+                not math.isfinite(open_palm_threshold) or
+                not 0 <= open_palm_threshold <= 1):
+            raise ValueError('open_palm_threshold must be finite and between 0 and 1')
+        self.open_palm_threshold = float(open_palm_threshold)
         self._candidate = None
         self._since = None
         self._last_time = None
 
-    @classmethod
-    def threshold_for(cls, label):
+    def threshold_for(self, label):
+        if label is GestureLabel.OPEN_PALM:
+            return self.open_palm_threshold
         if label is GestureLabel.THUMB_UP:
-            return cls.THUMB_THRESHOLD
+            return self.THUMB_THRESHOLD
         if label is GestureLabel.CLOSED_FIST:
-            return cls.STOP_THRESHOLD
-        return cls.GENERAL_THRESHOLD
+            return self.STOP_THRESHOLD
+        return self.GENERAL_THRESHOLD
 
     def update(self, label, confidence, now, source_healthy=True):
         """Return a label once it has met its confidence threshold for 0.3s."""

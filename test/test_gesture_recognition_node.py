@@ -6,7 +6,7 @@ import subprocess
 
 from tb4_voice_control.gesture_protocol import decode_event, GestureLabel
 from tb4_voice_control.gesture_recognition_node import (
-    _default_config_path, _resolve_model_paths, GestureRecognitionNode)
+    _default_config_path, _filter_from_config, _resolve_model_paths, GestureRecognitionNode)
 
 
 class FakeCamera:
@@ -42,6 +42,21 @@ class ImmediateFilter:
 
     def update(self, label, confidence, now):
         return label
+
+
+def test_configured_palm_filter_is_used_by_recognition_node():
+    """The shipped setting allows a 0.60 palm after the configured hold."""
+    import yaml
+    root = Path(__file__).resolve().parents[1]
+    config = yaml.safe_load((root / 'config' / 'gesture.yaml').read_text())
+    filter_ = _filter_from_config(config)
+    recognizer = FakeRecognizer((GestureLabel.OPEN_PALM, 0.60))
+    node = GestureRecognitionNode(camera=FakeCamera(), recognizer=recognizer,
+                                  filter_=filter_, clock=iter([1.0, 1.31]).__next__)
+    node.process_frame()
+    assert not node.publisher.messages
+    node.process_frame()
+    assert decode_event(node.publisher.messages[-1].data).label is GestureLabel.OPEN_PALM
 
 
 def test_recognizer_publishes_only_versioned_gesture_events():

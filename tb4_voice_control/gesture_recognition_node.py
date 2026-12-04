@@ -143,8 +143,10 @@ class MediaPipeGestureRecognizer:
 class GesturePreview:
     """Display diagnostic frames without changing gesture recognition."""
 
-    def __init__(self, cv2_module):
+    def __init__(self, cv2_module, open_palm_threshold=0.75, hold_seconds=0.3):
         self.cv2 = cv2_module
+        self.open_palm_threshold = open_palm_threshold
+        self.hold_seconds = hold_seconds
         self.enabled = True
         self.shown = False
         self.title = 'Gesture diagnostics (q: close preview)'
@@ -155,7 +157,9 @@ class GesturePreview:
         image = frame.copy()
         label = stable.value if stable is not None else 'WAITING / FILTERED'
         lines = (f'MediaPipe: {raw}  score: {confidence:.2f}',
-                 f'Filtered: {label}', 'Open_Palm threshold: 0.75; hold: 0.3s')
+                 f'Filtered: {label}',
+                 f'Open_Palm threshold: {self.open_palm_threshold:.2f}; '
+                 f'hold: {self.hold_seconds:.2f}s')
         for index, line in enumerate(lines):
             self.cv2.putText(image, line, (12, 30 + index * 30),
                              self.cv2.FONT_HERSHEY_SIMPLEX, 0.65,
@@ -176,6 +180,12 @@ class GesturePreview:
 def _load_config(path):
     import yaml
     return yaml.safe_load(Path(path).read_text(encoding='utf-8'))
+
+
+def _filter_from_config(config):
+    """Build the filter from validated numeric runtime settings."""
+    return GestureFilter(hold_seconds=config.get('debounce_seconds', 0.3),
+                         open_palm_threshold=config.get('open_palm_threshold', 0.75))
 
 
 def _default_config_path():
@@ -212,6 +222,7 @@ def main(args=None):
     from rclpy.node import Node
     from std_msgs.msg import String
     config = _load_config(parsed.config)
+    gesture_filter = _filter_from_config(config)
     rclpy.init(args=ros_args)
 
     class RosGestureNode(Node):
@@ -247,10 +258,12 @@ def main(args=None):
                 if camera is not None:
                     camera.release()
                 raise
-            self.preview = (GesturePreview(cv2)
+            self.preview = (GesturePreview(cv2, gesture_filter.open_palm_threshold,
+                                           gesture_filter.hold_seconds)
                             if self.get_parameter('show_window').value else None)
             self.adapter = GestureRecognitionNode(camera, recognizer, publisher,
-                                                  message_type=String, preview=self.preview)
+                                                  message_type=String, preview=self.preview,
+                                                  filter_=gesture_filter)
             self.timer = self.create_timer(0.03, self._tick)
 
         def _tick(self):

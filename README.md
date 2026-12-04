@@ -171,8 +171,10 @@ giữ `use_sim_time` đồng nhất với Nav2. `gesture_config` mặc định t
 Để quan sát nhãn gốc và điểm tin cậy từ MediaPipe, thêm
 `gesture_show_window:=true` vào lệnh launch. Cửa sổ hiển thị nhãn gốc,
 điểm confidence và kết quả sau lọc; phím `q` chỉ đóng cửa sổ xem, không
-dừng node nhận diện. Chế độ xem mặc định tắt, không lưu ảnh hay thay đổi
-ngưỡng nhận diện. Chỉ chạy một node nhận diện trên mỗi webcam.
+dừng node nhận diện. Chế độ xem mặc định tắt và không lưu ảnh. Ngưỡng thử
+`open_palm_threshold: 0.55` và thời gian giữ `debounce_seconds: 0.3` nằm
+trong `config/gesture.yaml`; kiểm tra nhận nhầm bằng webcam trước khi demo.
+Chỉ chạy một node nhận diện trên mỗi webcam; OPEN_PALM không phải dừng khẩn.
 
 Trước và trong demo, xác nhận publisher `/cmd_vel` chỉ thuộc stack điều hướng:
 

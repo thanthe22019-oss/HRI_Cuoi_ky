@@ -11,4 +11,5 @@
 - Xác nhận cho cả fallback và Gemini; trạng thái riêng hiển thị nhóm lỗi dịch vụ đã lọc bí mật. Full suite 434 passed, 12 skipped. Chưa kiểm thử Gemini live/GUI sau thay đổi này.
 - Ngày 2026-12-04: `gemini-2.5-flash` trả HTTP 404 với key được thử; `gemini-flash-lite-latest` trả JSON hợp lệ và phân tích đúng ba câu người dùng cung cấp (A/B). Đổi model phân tích; full suite 434 passed, 12 skipped. Chưa kiểm thử lại UI/Gazebo sau đổi model; khả dụng model phụ thuộc tài khoản và thời điểm.
 - Thêm cửa sổ chẩn đoán gesture tùy chọn `gesture_show_window:=true` để xem nhãn gốc/score và nhãn sau lọc; không đổi ngưỡng hoặc điều khiển. Full suite 437 passed, 12 skipped; chưa thử webcam/GUI thực tế, chờ người dùng cung cấp quan sát Open_Palm.
+- Người dùng quan sát Open_Palm cao nhất khoảng 0.60. Cấu hình thử `open_palm_threshold: 0.55`, giữ debounce 0.3 s, không đổi ngưỡng cử chỉ khác; cần test webcam để đo độ ổn định và nhận nhầm trước khi nghiệm thu.
 - Main có bản thiết kế staged và kế hoạch untracked; bản đầy đủ đang ở worktree này.
