@@ -56,6 +56,45 @@ def test_recognizer_publishes_only_versioned_gesture_events():
     assert node.publisher.topic == '/detected_gesture'
 
 
+def test_preview_observes_raw_score_and_filtered_output_without_changing_events():
+    """Preview receives raw and filtered labels while ROS events stay unchanged."""
+    camera, recognizer = FakeCamera(), FakeRecognizer((GestureLabel.OPEN_PALM, 0.8))
+    recognizer.raw_label = 'Open_Palm'
+    previews = []
+    node = GestureRecognitionNode(
+        camera=camera, recognizer=recognizer, clock=lambda: 10.0,
+        filter_=ImmediateFilter(),
+        preview=lambda *args: previews.append(args))
+    assert node.process_frame()
+    assert previews == [('frame', 'Open_Palm', 0.8, GestureLabel.OPEN_PALM)]
+    assert decode_event(node.publisher.messages[-1].data).label is GestureLabel.OPEN_PALM
+
+
+def test_preview_shows_unknown_raw_label_without_inventing_gesture():
+    """Unsupported raw labels remain UNKNOWN in the diagnostic view and event."""
+    recognizer = FakeRecognizer((GestureLabel.UNKNOWN, 0.91))
+    recognizer.raw_label = 'Pointing_Up'
+    previews = []
+    node = GestureRecognitionNode(
+        camera=FakeCamera(), recognizer=recognizer, clock=lambda: 10.0,
+        preview=lambda *args: previews.append(args))
+    assert node.process_frame()
+    assert previews == [('frame', 'Pointing_Up', 0.91, None)]
+    assert decode_event(node.publisher.messages[-1].data).label is GestureLabel.UNKNOWN
+
+
+def test_preview_failure_does_not_stop_recognition():
+    """A broken diagnostic callback cannot suppress the gesture event."""
+    def fail(*args):
+        raise RuntimeError('display failure')
+
+    node = GestureRecognitionNode(camera=FakeCamera(), recognizer=FakeRecognizer(),
+                                  clock=lambda: 10.0, filter_=ImmediateFilter(), preview=fail)
+    assert node.process_frame()
+    assert decode_event(node.publisher.messages[-1].data).label is GestureLabel.THUMB_UP
+    assert node.preview is None
+
+
 def test_failure_publishes_unhealthy_event_before_resource_cleanup():
     order = []
 

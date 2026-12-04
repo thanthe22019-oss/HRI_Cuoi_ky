@@ -10,4 +10,5 @@
 - Sửa tranh chấp executor: gesture bridge dùng executor riêng; thêm test vòng đời executor và câu fallback “Hãy di chuyển từ A sang B”. Full suite 426 passed, 12 skipped; ROS build thành công. Cần kiểm thử lại goal thật trên Gazebo, vì spin đồng thời trong sandbox không có DDS mạng và chưa chứng minh action ROS end-to-end.
 - Xác nhận cho cả fallback và Gemini; trạng thái riêng hiển thị nhóm lỗi dịch vụ đã lọc bí mật. Full suite 434 passed, 12 skipped. Chưa kiểm thử Gemini live/GUI sau thay đổi này.
 - Ngày 2026-12-04: `gemini-2.5-flash` trả HTTP 404 với key được thử; `gemini-flash-lite-latest` trả JSON hợp lệ và phân tích đúng ba câu người dùng cung cấp (A/B). Đổi model phân tích; full suite 434 passed, 12 skipped. Chưa kiểm thử lại UI/Gazebo sau đổi model; khả dụng model phụ thuộc tài khoản và thời điểm.
+- Thêm cửa sổ chẩn đoán gesture tùy chọn `gesture_show_window:=true` để xem nhãn gốc/score và nhãn sau lọc; không đổi ngưỡng hoặc điều khiển. Full suite 437 passed, 12 skipped; chưa thử webcam/GUI thực tế, chờ người dùng cung cấp quan sát Open_Palm.
 - Main có bản thiết kế staged và kế hoạch untracked; bản đầy đủ đang ở worktree này.

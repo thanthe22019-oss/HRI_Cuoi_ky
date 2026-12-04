@@ -30,7 +30,7 @@ class GestureRecognitionNode:
     """Turn camera frames into versioned events; this class has no motion API."""
 
     def __init__(self, camera=None, recognizer=None, publisher=None, clock=time.monotonic,
-                 message_type=StringMessage, filter_=None, event_gate=None):
+                 message_type=StringMessage, filter_=None, event_gate=None, preview=None):
         self.camera = camera
         self.recognizer = recognizer
         self.publisher = publisher or _MemoryPublisher()
@@ -38,6 +38,7 @@ class GestureRecognitionNode:
         self.message_type = message_type
         self.filter = filter_ or GestureFilter()
         self.event_gate = event_gate or GestureEventGate()
+        self.preview = preview
         self._last_label = GestureLabel.NO_HAND
         self._sequence = 0
         self._closed = False
@@ -58,12 +59,14 @@ class GestureRecognitionNode:
             label, confidence = self.recognizer.recognize(frame, int(now * 1000))
             if label in (GestureLabel.NO_HAND, GestureLabel.UNKNOWN):
                 self.filter.update(label, confidence, now)
+                self._preview(frame, label, confidence, None)
                 if label != self._last_label:
                     self._publish(GestureEvent(label, self._next_sequence(), now, True))
                     self._last_label = label
                 self.event_gate.observe(label, now)
                 return True
             stable = self.filter.update(label, confidence, now)
+            self._preview(frame, label, confidence, stable)
             if stable is None:
                 return True
             event = self.event_gate.observe(stable, now)
@@ -77,6 +80,14 @@ class GestureRecognitionNode:
                                        self.clock(), False))
             self.close()
             return False
+
+    def _preview(self, frame, label, confidence, stable):
+        if self.preview is not None:
+            try:
+                self.preview(frame, getattr(self.recognizer, 'raw_label', label.value),
+                             confidence, stable)
+            except Exception:  # noqa: B902 - diagnostics must not stop recognition
+                self.preview = None
 
     def _next_sequence(self):
         self._sequence += 1
@@ -110,20 +121,56 @@ class MediaPipeGestureRecognizer:
             running_mode=mp.tasks.vision.RunningMode.VIDEO, num_hands=1)
         self._recognizer = mp.tasks.vision.GestureRecognizer.create_from_options(options)
         self._mp = mp
+        self.raw_label = 'NO_HAND'
 
     def recognize(self, frame, timestamp_ms):
         image = self._mp.Image(image_format=self._mp.ImageFormat.SRGB,
                                data=frame[:, :, ::-1].copy())
         result = self._recognizer.recognize_for_video(image, timestamp_ms)
         if not result.gestures:
+            self.raw_label = 'NO_HAND'
             return GestureLabel.NO_HAND, 1.0
         category = result.gestures[0][0]
+        self.raw_label = category.category_name
         labels = {'Thumb_Up': GestureLabel.THUMB_UP, 'Open_Palm': GestureLabel.OPEN_PALM,
                   'Closed_Fist': GestureLabel.CLOSED_FIST}
         return labels.get(category.category_name, GestureLabel.UNKNOWN), category.score
 
     def close(self):
         self._recognizer.close()
+
+
+class GesturePreview:
+    """Display diagnostic frames without changing gesture recognition."""
+
+    def __init__(self, cv2_module):
+        self.cv2 = cv2_module
+        self.enabled = True
+        self.shown = False
+        self.title = 'Gesture diagnostics (q: close preview)'
+
+    def __call__(self, frame, raw, confidence, stable):
+        if not self.enabled:
+            return
+        image = frame.copy()
+        label = stable.value if stable is not None else 'WAITING / FILTERED'
+        lines = (f'MediaPipe: {raw}  score: {confidence:.2f}',
+                 f'Filtered: {label}', 'Open_Palm threshold: 0.75; hold: 0.3s')
+        for index, line in enumerate(lines):
+            self.cv2.putText(image, line, (12, 30 + index * 30),
+                             self.cv2.FONT_HERSHEY_SIMPLEX, 0.65,
+                             (0, 255, 0), 2)
+        self.cv2.imshow(self.title, image)
+        self.shown = True
+        if self.cv2.waitKey(1) & 0xFF == ord('q'):
+            self.close()
+
+    def close(self):
+        """Close only the diagnostic window, keeping recognition active."""
+        if self.enabled:
+            self.enabled = False
+            if self.shown:
+                self.cv2.destroyWindow(self.title)
 
 
 def _load_config(path):
@@ -172,6 +219,7 @@ def main(args=None):
         def __init__(self):
             super().__init__('gesture_recognition')
             self.declare_parameter('camera_index', config['camera_index'])
+            self.declare_parameter('show_window', False)
             self.declare_parameter('model_root', str(Path(parsed.config).resolve().parent.parent))
             self.declare_parameter('model_path', config['model_path'])
             self.declare_parameter('model_sha256_file', config['model_sha256_file'])
@@ -199,8 +247,10 @@ def main(args=None):
                 if camera is not None:
                     camera.release()
                 raise
+            self.preview = (GesturePreview(cv2)
+                            if self.get_parameter('show_window').value else None)
             self.adapter = GestureRecognitionNode(camera, recognizer, publisher,
-                                                  message_type=String)
+                                                  message_type=String, preview=self.preview)
             self.timer = self.create_timer(0.03, self._tick)
 
         def _tick(self):
@@ -210,6 +260,8 @@ def main(args=None):
         def destroy_node(self):
             if hasattr(self, 'adapter'):
                 self.adapter.close()
+            if getattr(self, 'preview', None) is not None:
+                self.preview.close()
             return super().destroy_node()
 
     node = None

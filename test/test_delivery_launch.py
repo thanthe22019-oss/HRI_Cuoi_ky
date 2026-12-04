@@ -57,6 +57,9 @@ def test_launch_starts_recognizer_not_direct_motion_controller(monkeypatch):
     ]
 
     assert declarations['start_gesture'][0].text == 'false'
+    assert declarations['gesture_show_window'][0].text == 'false'
+    assert 'gesture_show_window' in command_launch_names
+    assert 'show_window:=' in command_text
     assert {'gesture_camera_index', 'gesture_model_path', 'gesture_config'} <= declarations.keys()
     assert {'gesture_config', 'gesture_camera_index', 'gesture_model_path'} <= command_launch_names
     assert condition_launch_names == {'start_gesture'}

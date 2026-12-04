@@ -168,6 +168,12 @@ Mặc định `start_gesture:=false`. Dùng `start_nav2:=false` nếu Nav2 đã 
 giữ `use_sim_time` đồng nhất với Nav2. `gesture_config` mặc định trỏ tới
 `config/gesture.yaml`.
 
+Để quan sát nhãn gốc và điểm tin cậy từ MediaPipe, thêm
+`gesture_show_window:=true` vào lệnh launch. Cửa sổ hiển thị nhãn gốc,
+điểm confidence và kết quả sau lọc; phím `q` chỉ đóng cửa sổ xem, không
+dừng node nhận diện. Chế độ xem mặc định tắt, không lưu ảnh hay thay đổi
+ngưỡng nhận diện. Chỉ chạy một node nhận diện trên mỗi webcam.
+
 Trước và trong demo, xác nhận publisher `/cmd_vel` chỉ thuộc stack điều hướng:
 
 ```bash
