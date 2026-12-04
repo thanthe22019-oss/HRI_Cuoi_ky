@@ -1,3 +1,5 @@
 # MediaPipe Tasks supports Python 3.10 on ROS 2 Humble.
 mediapipe==0.10.21
 numpy==1.26.4
+# Newer OpenCV releases require NumPy 2 on Python 3.10; pin a compatible wheel.
+opencv-contrib-python==4.11.0.86

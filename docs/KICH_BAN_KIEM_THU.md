@@ -7,12 +7,14 @@ phải nút dừng khẩn cấp. Chuẩn bị khả năng dừng mô phỏng tro
 
 ## 1. Chuẩn bị
 
+Mở terminal tại thư mục gốc của repository đã clone và chạy các lệnh bên dưới
+từ thư mục đó. Trước khi bắt đầu, build và thiết lập môi trường theo README.
+
 - Đóng các phiên launch trùng lặp; chỉ chạy một simulation và một node dùng webcam.
 - Đảm bảo bản đồ và vùng trong `config/regions.yaml` phù hợp môi trường; `home`
   phải tồn tại và có goal hợp lệ. Chạy:
 
   ```bash
-  cd /home/alex/Interaction/hmi_cuoiky
   source /opt/ros/humble/setup.bash
   source install/setup.bash
   ros2 run tb4_voice_control validate_regions config/regions.yaml
@@ -26,7 +28,6 @@ phải nút dừng khẩn cấp. Chuẩn bị khả năng dừng mô phỏng tro
 ## 2. Khởi động
 
 ```bash
-cd /home/alex/Interaction/hmi_cuoiky
 source /opt/ros/humble/setup.bash
 source install/setup.bash
 read -rsp 'Gemini API key: ' GEMINI_API_KEY
