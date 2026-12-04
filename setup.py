@@ -29,7 +29,7 @@ setup(
     zip_safe=True,
     maintainer='sumika',
     maintainer_email='sumika@todo.todo',
-    description='Semantic map editing and CUDA voice navigation for TurtleBot 4',
+    description='Semantic mapping and multimodal delivery for TurtleBot 4',
     license='Apache-2.0',
     tests_require=['pytest'],
     entry_points={

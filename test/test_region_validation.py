@@ -187,16 +187,14 @@ def test_cli_reports_invalid_referenced_map_yaml(occupancy, region, tmp_path):
     assert 'Traceback' not in result.stderr
 
 
-def test_real_regions_keep_nav2_goals_and_canonical_laboratory_alias():
-    """The delivered map resolves the three existing goals and one canonical lab alias."""
+def test_real_regions_include_home_and_canonical_laboratory_alias():
+    """The delivered map has validated regions and a configured delivery home."""
     semantic = load_regions(Path('config/regions.yaml'))
     occupancy = load_occupancy_map(semantic.map_yaml)
     assert validate_semantic_map(semantic, occupancy) == []
-    goals = yaml.safe_load(Path('config/goals.yaml').read_text())['goals']
-    assert [region.id for region in semantic.regions] == ['zone_a', 'zone_b', 'zone_c']
-    for index, region in enumerate(semantic.regions, start=1):
-        expected = goals[f'goal_{index}']
-        assert (region.goal.x, region.goal.y, region.goal.yaw) == (
-            expected['x'], expected['y'], expected['yaw'])
-    assert 'phòng thí nghiệm' in semantic.regions[1].aliases
-    assert 'phong thi nghiem' not in semantic.regions[1].aliases
+    regions = {region.id: region for region in semantic.regions}
+    assert {'zone_a', 'zone_b', 'zone_c', 'home'} <= regions.keys()
+    delivery = yaml.safe_load(Path('config/delivery.yaml').read_text())
+    assert delivery['home_region_id'] in regions
+    assert 'phòng thí nghiệm' in regions['zone_b'].aliases
+    assert 'phong thi nghiem' not in regions['zone_b'].aliases

@@ -23,7 +23,6 @@ Thư mục này chứa mã nguồn LaTeX hoàn chỉnh cho báo cáo học thu�
   - `segmented_map.png`: Ảnh phân vùng bản đồ đã xác minh từ `artifacts/segmented_map.png`.
   - `README.md`: Danh mục 1 ảnh đã có và 9 ảnh cần chụp bổ sung khi chạy thực tế.
 - `HUONG_DAN_CHUP_ANH.md`: Hướng dẫn từng bước chạy hệ thống và chụp 9 ảnh màn hình bổ sung.
-- `ANTIGRAVITY_HANDOFF.md`: Biên bản bàn giao kiểm toán tự động của Antigravity.
 
 ## 2. Cách biên dịch sang PDF
 
