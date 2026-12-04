@@ -27,7 +27,7 @@ arecord -l
 ls /dev/video*
 ```
 
-## Build và kiểm thử
+## Build và thiết lập môi trường
 
 Tại thư mục clone repository:
 
@@ -38,16 +38,6 @@ source install/setup.bash
 ./scripts/setup_speech_venv.sh
 ./scripts/setup_gesture_venv.sh
 ```
-
-Chạy test tự động không dùng camera/Gemini thật:
-
-```bash
-source /opt/ros/humble/setup.bash
-export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
-QT_QPA_PLATFORM=offscreen /usr/bin/python3 -m pytest -q
-```
-
-`QT_QPA_PLATFORM=offscreen` chỉ dành cho test không có màn hình; không đặt biến này khi chạy UI bình thường.
 
 ## Map Editor
 
@@ -118,13 +108,11 @@ Xem [kịch bản demo và test chi tiết](docs/KICH_BAN_KIEM_THU.md), gồm ki
 
 ```text
 config/              Cấu hình vùng, giọng nói, giao hàng và gesture
-docs/                Hướng dẫn demo, kịch bản test và bằng chứng lịch sử
+docs/                Hướng dẫn demo và kịch bản kiểm thử thủ công
 launch/              Khởi động simulation, Nav2 và ứng dụng
 maps/                Bản đồ occupancy grid
 scripts/             Thiết lập môi trường và chạy các node
 tb4_voice_control/   Mã nguồn Python, UI, parser, gesture và Nav2
-test/                Kiểm thử tự động
-report/              Báo cáo bài thực hành trước, giữ để tham khảo
 ```
 
-Xem [trạng thái kiểm thử](docs/TEST_MATRIX.md). Các test tự động không chứng minh webcam, Gemini live hoặc Gazebo đã được nghiệm thu; ghi lại kết quả thực tế riêng. Giấy phép: [Apache-2.0](LICENSE).
+Giấy phép: [Apache-2.0](LICENSE).

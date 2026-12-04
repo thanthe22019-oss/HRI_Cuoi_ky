@@ -8,7 +8,7 @@ package_name = 'tb4_voice_control'
 setup(
     name=package_name,
     version='0.0.0',
-    packages=find_packages(exclude=['test']),
+    packages=find_packages(),
     package_data={package_name: ['assets/*.ttf', 'assets/*-LICENSE.txt']},
     data_files=[
         ('share/ament_index/resource_index/packages',
@@ -20,8 +20,6 @@ setup(
         (os.path.join('share', package_name, 'artifacts'), glob('artifacts/*')),
         (os.path.join('share', package_name, 'scripts'), glob('scripts/*.sh')),
         (os.path.join('share', package_name, 'docs'), glob('docs/*.md')),
-        (os.path.join('share', package_name, 'docs', 'evidence'),
-            glob('docs/evidence/*')),
         (os.path.join('share', package_name), ['requirements-speech.txt']),
         (os.path.join('share', package_name), ['requirements-gesture.txt']),
     ],
@@ -31,7 +29,6 @@ setup(
     maintainer_email='sumika@todo.todo',
     description='Semantic mapping and multimodal delivery for TurtleBot 4',
     license='Apache-2.0',
-    tests_require=['pytest'],
     entry_points={
         'console_scripts': [
             'navigate_goals = tb4_voice_control.navigate_goals:main',
