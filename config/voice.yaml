@@ -4,5 +4,5 @@ provider: gemini
 model: gemini-3.5-transcribe
 language: vi
 request_timeout_seconds: 120
-intent_model: gemini-2.5-flash
+intent_model: gemini-flash-lite-latest
 intent_timeout_seconds: 15

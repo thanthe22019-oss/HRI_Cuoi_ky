@@ -53,7 +53,7 @@ def _unique_object(pairs):
 class GeminiIntentPlanner:
     """Ask Gemini for a restricted command proposal, then validate it."""
 
-    def __init__(self, model='gemini-2.5-flash', timeout=15.0, client=None):
+    def __init__(self, model='gemini-flash-lite-latest', timeout=15.0, client=None):
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or (
                 not math.isfinite(timeout) or timeout <= 0):
             raise ValueError('timeout must be finite and positive')

@@ -550,7 +550,7 @@ def main(argv=None):
     controller = RuntimeController(
         semantic_map, occupancy, backend, delivery_config=delivery_config)
     intent_planner = GeminiIntentPlanner(
-        model=str(config.get('intent_model', 'gemini-2.5-flash')),
+        model=str(config.get('intent_model', 'gemini-flash-lite-latest')),
         timeout=float(config.get('intent_timeout_seconds', 15)))
     gesture_node = (
         rclpy.create_node('tb4_voice_control_gesture_bridge')
