@@ -47,6 +47,7 @@ class GestureRuntimeBridge(QObject):
         self._last_health_stamp: float | None = None
         self._camera_healthy = True
         self._subscription = None
+        self._executor = None
         if auto_subscribe:
             self.start()
 
@@ -84,6 +85,11 @@ class GestureRuntimeBridge(QObject):
                 resolved_type = self._message_type
             self._subscription = self._node.create_subscription(
                 resolved_type, self.topic, self.receive_message, 10)
+            if not callable(getattr(self._node, 'spin_once', None)):
+                from rclpy.executors import SingleThreadedExecutor
+
+                self._executor = SingleThreadedExecutor()
+                self._executor.add_node(self._node)
 
     @pyqtSlot(object)
     def receive_message(self, message) -> bool:
@@ -155,8 +161,8 @@ class GestureRuntimeBridge(QObject):
         try:
             import rclpy
 
-            if rclpy.ok():
-                rclpy.spin_once(self._node, timeout_sec=timeout_sec)
+            if rclpy.ok() and self._executor is not None:
+                self._executor.spin_once(timeout_sec=timeout_sec)
         except Exception:  # noqa: B902 - defensive ROS spin boundary
             pass
 
@@ -173,6 +179,10 @@ class GestureRuntimeBridge(QObject):
         if (subscription is not None and self._node is not None
                 and hasattr(self._node, 'destroy_subscription')):
             self._node.destroy_subscription(subscription)
+        executor, self._executor = self._executor, None
+        if executor is not None:
+            executor.remove_node(self._node)
+            executor.shutdown()
 
     detach = close
 

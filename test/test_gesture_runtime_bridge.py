@@ -66,6 +66,46 @@ def _message(event: ProtocolGestureEvent):
     return SimpleNamespace(data=encode_event(event))
 
 
+def test_bridge_uses_its_own_executor_and_releases_it(monkeypatch):
+    """Gesture polling never shares rclpy's global Nav2 executor."""
+    import rclpy
+    import rclpy.executors
+
+    calls = []
+
+    class Executor:
+
+        def add_node(self, node):
+            calls.append(('add', node))
+
+        def spin_once(self, timeout_sec):
+            calls.append(('spin', timeout_sec))
+
+        def remove_node(self, node):
+            calls.append(('remove', node))
+
+        def shutdown(self):
+            calls.append(('shutdown',))
+
+    class Node:
+
+        def create_subscription(self, *args):
+            return object()
+
+        def destroy_subscription(self, subscription):
+            calls.append(('destroy',))
+
+    monkeypatch.setattr(rclpy.executors, 'SingleThreadedExecutor', Executor)
+    monkeypatch.setattr(rclpy, 'ok', lambda: True)
+    monkeypatch.setattr(rclpy, 'spin_once', lambda *args, **kwargs: calls.append(('global',)))
+    node = Node()
+    bridge = GestureRuntimeBridge(SpyController(), node=node, message_type=str)
+    bridge.spin_once()
+    bridge.close()
+    assert calls == [('add', node), ('spin', 0.0), ('destroy',),
+                     ('remove', node), ('shutdown',)]
+
+
 @pytest.mark.parametrize('payload', [
     '',
     '{',

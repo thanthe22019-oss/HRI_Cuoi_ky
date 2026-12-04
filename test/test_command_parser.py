@@ -43,6 +43,13 @@ def test_from_to_grammar():
         Intent.FROM_TO, 'zone_a', 'zone_b')
 
 
+def test_polite_navigation_with_sang_separator():
+    """The reported Vietnamese phrase retains both source and destination."""
+    command = parse_command('Hãy di chuyển từ khu vực A sang khu vực B', semantic_map())
+    assert (command.intent, command.source_id, command.destination_id) == (
+        Intent.FROM_TO, 'zone_a', 'zone_b')
+
+
 @pytest.mark.parametrize(('utterance', 'pickup', 'dropoff'), [
     ('Giao hàng từ A đến B', 'zone_a', 'zone_b'),
     ('Mang hàng đến B', None, 'zone_b'),

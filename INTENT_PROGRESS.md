@@ -7,4 +7,5 @@
 - Đã triển khai Gemini client, validator, fallback có giới hạn, xác nhận UI, chặn kết quả muộn và xử lý hủy. Review bổ sung kiểm tra key JSON trùng và giới hạn một yêu cầu đang chạy.
 - Full suite sau sửa review: 424 passed, 12 skipped, 2 warnings. ROS colcon build: 1 package finished.
 - Gemini API live, microphone, camera, Gazebo/Nav2 và vùng home thực tế vẫn chưa được kiểm thử hoặc nghiệm thu.
+- Sửa tranh chấp executor: gesture bridge dùng executor riêng; thêm test vòng đời executor và câu fallback “Hãy di chuyển từ A sang B”. Full suite 426 passed, 12 skipped; ROS build thành công. Cần kiểm thử lại goal thật trên Gazebo, vì spin đồng thời trong sandbox không có DDS mạng và chưa chứng minh action ROS end-to-end.
 - Main có bản thiết kế staged và kế hoạch untracked; bản đầy đủ đang ở worktree này.

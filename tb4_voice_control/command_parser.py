@@ -93,7 +93,7 @@ def _parse_source_to(tokens: list[str], aliases: dict[str, str],
     interpretations = []
     errors = []
     for index in range(1, len(tokens)):
-        if tokens[index] not in ('den', 'toi'):
+        if tokens[index] not in ('den', 'toi', 'sang'):
             continue
         source = ' '.join(tokens[:index])
         if source not in aliases:
@@ -127,6 +127,8 @@ def parse_command(text: str, semantic_map: SemanticMap) -> VoiceCommand:
     """Parse navigation or delivery commands without substring guessing."""
     aliases = _alias_index(semantic_map)
     tokens = normalize_text(text, strip_diacritics=True).split()
+    if tokens[:1] == ['hay']:
+        tokens = tokens[1:]
     if tokens[:3] == ['giao', 'hang', 'tu']:
         return _parse_source_to(tokens[3:], aliases, Intent.DELIVER)
     for prefix in (['mang', 'hang', 'den'],
