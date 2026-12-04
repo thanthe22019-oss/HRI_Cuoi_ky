@@ -14,6 +14,32 @@ class IntentValidationError(ValueError):
 class IntentServiceError(RuntimeError):
     """The intent service is unavailable."""
 
+    def __init__(self, message, category='unavailable'):
+        """Keep a safe category separate from provider response text."""
+        super().__init__(message)
+        self.category = category
+
+
+def _service_category(error):
+    status = getattr(error, 'status_code', None)
+    if status is None:
+        status = getattr(error, 'code', None)
+    if status is None:
+        status = getattr(getattr(error, 'response', None), 'status_code', None)
+    names = {cls.__name__ for cls in type(error).__mro__}
+    if status in (401, 403):
+        return 'authentication'
+    if status == 429:
+        return 'quota'
+    if status == 404:
+        return 'model'
+    if status == 504 or isinstance(error, TimeoutError) or names & {
+            'TimeoutException', 'APITimeoutError'}:
+        return 'timeout'
+    if isinstance(error, ConnectionError) or names & {'TransportError', 'APIConnectionError'}:
+        return 'network'
+    return 'unavailable'
+
 
 def _unique_object(pairs):
     result = {}
@@ -45,7 +71,7 @@ class GeminiIntentPlanner:
                     raise ValueError('missing key')
                 self._client = genai.Client(api_key=key)
             except Exception:
-                raise IntentServiceError('Không thể khởi tạo Gemini.') from None
+                raise IntentServiceError('Không thể khởi tạo Gemini.', 'setup') from None
         regions = [{'id': r.id, 'name': r.name, 'aliases': list(r.aliases)}
                    for r in semantic_map.regions]
         prompt = (
@@ -61,8 +87,9 @@ class GeminiIntentPlanner:
                 model=self.model, contents=prompt,
                 config={'response_mime_type': 'application/json', 'store': False,
                         'http_options': {'timeout': self.timeout * 1000}})
-        except Exception:
-            raise IntentServiceError('Gemini không khả dụng hoặc hết thời gian.') from None
+        except Exception as error:
+            raise IntentServiceError('Gemini không khả dụng.',
+                                     _service_category(error)) from None
         try:
             payload = json.loads(response.text, object_pairs_hook=_unique_object)
         except (AttributeError, TypeError, ValueError):

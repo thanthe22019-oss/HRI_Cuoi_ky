@@ -221,12 +221,13 @@ def test_cancel_pending_intent_ignores_late_result(app, tmp_path, monkeypatch):
         wait_until(app, lambda: widget._shutdown_done)
 
 
-@pytest.mark.parametrize('error,expected', [
-    (IntentServiceError('offline'), ['b']),
-    (IntentValidationError('bad JSON'), []),
+@pytest.mark.parametrize('error,answer,expected', [
+    (IntentServiceError('offline'), QMessageBox.No, []),
+    (IntentServiceError('offline'), QMessageBox.Yes, ['b']),
+    (IntentValidationError('bad JSON'), QMessageBox.Yes, []),
 ])
-def test_fallback_only_for_service_failure(app, tmp_path, error, expected):
-    """Untrusted output cannot silently fall back to a different action."""
+def test_fallback_only_for_service_failure(app, tmp_path, monkeypatch, error, answer, expected):
+    """Fallback requires confirmation; invalid output never invokes it."""
     semantic, occupancy = runtime_map(tmp_path)
     backend = SuccessBackend()
     runtime = RuntimeController(semantic, occupancy, backend,
@@ -234,6 +235,13 @@ def test_fallback_only_for_service_failure(app, tmp_path, error, expected):
 
     def plan(text, regions):
         raise error
+    dialogs = []
+
+    def confirm(*args):
+        dialogs.append(args)
+        return answer
+
+    monkeypatch.setattr(QMessageBox, 'question', confirm)
     widget = VoiceControlWindow(runtime, Recorder(), Transcriber(),
                                 intent_planner=SimpleNamespace(plan=plan))
     widget.show()
@@ -242,8 +250,39 @@ def test_fallback_only_for_service_failure(app, tmp_path, error, expected):
         if expected:
             wait_until(app, lambda: backend.calls == expected)
         else:
-            wait_until(app, lambda: bool(widget.error_label.text()))
+            wait_until(app, lambda: bool(dialogs) or bool(widget.error_label.text()))
             assert backend.calls == []
+        if isinstance(error, IntentServiceError):
+            assert len(dialogs) == 1
+            assert 'Phòng thí nghiệm' in dialogs[0][2]
+            assert 'dự phòng' in widget.intent_service_label.text().lower()
+        else:
+            assert not dialogs
+    finally:
+        widget.close()
+        wait_until(app, lambda: widget._shutdown_done)
+
+
+def test_invalid_fallback_command_never_prompts_or_dispatches(app, tmp_path, monkeypatch):
+    """An unsupported phrase on fallback produces an error, never a goal."""
+    semantic, occupancy = runtime_map(tmp_path)
+    backend = SuccessBackend()
+    runtime = RuntimeController(semantic, occupancy, backend,
+                                current_pose=lambda: GoalPose(2.0, 2.0, 0.0))
+
+    def plan(text, regions):
+        raise IntentServiceError('offline', 'network')
+
+    dialogs = []
+    monkeypatch.setattr(QMessageBox, 'question', lambda *args: dialogs.append(args))
+    widget = VoiceControlWindow(runtime, Recorder(), Transcriber(),
+                                intent_planner=SimpleNamespace(plan=plan))
+    widget.show()
+    try:
+        widget.text_requested.emit('gắp khối đỏ')
+        wait_until(app, lambda: bool(widget.error_label.text()))
+        assert not dialogs and not backend.calls
+        assert 'mạng' in widget.intent_service_label.text().lower()
     finally:
         widget.close()
         wait_until(app, lambda: widget._shutdown_done)

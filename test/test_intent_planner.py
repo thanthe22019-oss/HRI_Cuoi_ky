@@ -83,3 +83,25 @@ def test_service_exception_is_sanitized(semantic_map):
     with pytest.raises(IntentServiceError) as exc:
         GeminiIntentPlanner(client=client).plan('x', semantic_map)
     assert 'secret sentinel' not in str(exc.value)
+
+
+@pytest.mark.parametrize('status,category', [
+    (401, 'authentication'), (403, 'authentication'), (429, 'quota'),
+    (404, 'model'), (504, 'timeout'), (500, 'unavailable'),
+])
+def test_service_errors_have_safe_categories(semantic_map, status, category):
+    """Expose a stable category without copying provider messages or keys."""
+    class ServiceFailure(Exception):
+        pass
+
+    error = ServiceFailure('secret sentinel')
+    error.status_code = status
+
+    def fail(**kwargs):
+        raise error
+
+    client = SimpleNamespace(models=SimpleNamespace(generate_content=fail))
+    with pytest.raises(IntentServiceError) as caught:
+        GeminiIntentPlanner(client=client).plan('x', semantic_map)
+    assert caught.value.category == category
+    assert 'secret sentinel' not in str(caught.value)

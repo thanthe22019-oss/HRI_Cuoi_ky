@@ -8,4 +8,5 @@
 - Full suite sau sửa review: 424 passed, 12 skipped, 2 warnings. ROS colcon build: 1 package finished.
 - Gemini API live, microphone, camera, Gazebo/Nav2 và vùng home thực tế vẫn chưa được kiểm thử hoặc nghiệm thu.
 - Sửa tranh chấp executor: gesture bridge dùng executor riêng; thêm test vòng đời executor và câu fallback “Hãy di chuyển từ A sang B”. Full suite 426 passed, 12 skipped; ROS build thành công. Cần kiểm thử lại goal thật trên Gazebo, vì spin đồng thời trong sandbox không có DDS mạng và chưa chứng minh action ROS end-to-end.
+- Xác nhận cho cả fallback và Gemini; trạng thái riêng hiển thị nhóm lỗi dịch vụ đã lọc bí mật. Full suite 434 passed, 12 skipped. Chưa kiểm thử Gemini live/GUI sau thay đổi này.
 - Main có bản thiết kế staged và kế hoạch untracked; bản đầy đủ đang ở worktree này.

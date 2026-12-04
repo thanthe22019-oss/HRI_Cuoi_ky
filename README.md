@@ -65,8 +65,10 @@ ros2 run tb4_voice_control validate_regions config/regions.yaml
 nhiên. `intent_model` và `intent_timeout_seconds` trong `config/voice.yaml`
 điều chỉnh model/timeout của bước hiểu lệnh. UI hiển thị lệnh, nguồn và đích;
 robot chỉ thực hiện sau khi người dùng xác nhận. Nếu Gemini hiểu lệnh không
-khả dụng, UI thử bộ lệnh theo mẫu cũ; JSON lỗi hoặc vùng không hợp lệ bị từ
-chối. Nút hủy vô hiệu hóa kết quả đang chờ; yêu cầu mạng cũ có thể tiếp tục
+khả dụng, UI thử bộ lệnh theo mẫu cũ và vẫn yêu cầu xác nhận trước khi chạy;
+trạng thái phân tích lệnh hiển thị nhóm lỗi dự phòng mà không tiết lộ API key.
+JSON lỗi hoặc vùng không hợp lệ bị từ chối. Nút hủy vô hiệu hóa kết quả đang chờ;
+yêu cầu mạng cũ có thể tiếp tục
 đến timeout trước khi nhận yêu cầu mới. Không nhập khóa API vào mã nguồn.
 
 Speech dependency được cách ly trong `.venv-speech`, không đưa vào rosdep:

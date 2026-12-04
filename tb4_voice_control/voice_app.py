@@ -11,7 +11,7 @@ from PyQt5.QtWidgets import (
     QMainWindow, QMessageBox, QPushButton, QTextEdit, QVBoxLayout, QWidget)
 
 from tb4_voice_control.audio_capture import AudioRecorder
-from tb4_voice_control.command_parser import Intent
+from tb4_voice_control.command_parser import CommandError, Intent, parse_command
 from tb4_voice_control.delivery import DeliveryState, DeliveryTask
 from tb4_voice_control.delivery_config import load_delivery_config
 from tb4_voice_control.intent_planner import (
@@ -39,7 +39,6 @@ class VoiceControlWindow(QMainWindow):
     speech_shutdown_requested = pyqtSignal()
     navigation_shutdown_requested = pyqtSignal()
     confirmed_command = pyqtSignal(object, str)
-    confirmed_fallback = pyqtSignal(str)
     intent_result = pyqtSignal(int, str, object, str)
     force_abort_finished = pyqtSignal(int, bool)
 
@@ -74,6 +73,8 @@ class VoiceControlWindow(QMainWindow):
 
         self.connection_label = QLabel(connection_status)
         self.speech_label = QLabel(speech_status)
+        self.intent_service_label = QLabel('Gemini hiểu lệnh: chưa kiểm tra')
+        self.intent_service_label.setWordWrap(True)
         self.transcript_view = QTextEdit()
         self.transcript_view.setReadOnly(True)
         self.transcript_view.setPlaceholderText(
@@ -112,6 +113,7 @@ class VoiceControlWindow(QMainWindow):
         status_form = QFormLayout(status_group)
         status_form.addRow('Kết nối:', self.connection_label)
         status_form.addRow('Nhận dạng:', self.speech_label)
+        status_form.addRow('Phân tích lệnh:', self.intent_service_label)
         status_form.addRow('Khu vực hợp lệ:', self.valid_regions_label)
         layout.addWidget(status_group)
         layout.addWidget(QLabel('Transcript'))
@@ -163,7 +165,6 @@ class VoiceControlWindow(QMainWindow):
             self.text_requested.connect(self._start_intent)
         self.intent_result.connect(self._finish_intent)
         self.confirmed_command.connect(self._navigation_worker.process_command)
-        self.confirmed_fallback.connect(self._navigation_worker.process_text)
         self.gesture_requested.connect(self._navigation_worker.receive_gesture)
         self.cancel_requested.connect(self._navigation_worker.cancel)
         self.adapter_error.connect(self._navigation_worker.report_error)
@@ -245,8 +246,8 @@ class VoiceControlWindow(QMainWindow):
             try:
                 command = self._intent_planner.plan(text, self._controller.semantic_map)
                 kind = 'proposal'
-            except IntentServiceError:
-                command, kind = None, 'fallback'
+            except IntentServiceError as error:
+                command, kind = error.category, 'fallback'
             except IntentValidationError:
                 command, kind = None, 'invalid'
             except Exception:
@@ -267,17 +268,36 @@ class VoiceControlWindow(QMainWindow):
         self._intent_pending = False
         self._refresh_controls()
         if kind == 'fallback':
-            self.status_label.setText('Gemini không khả dụng; dùng bộ lệnh cơ bản.')
-            self.confirmed_fallback.emit(text)
-            return
+            descriptions = {
+                'setup': 'thiếu key hoặc chưa cài SDK',
+                'authentication': 'key hoặc quyền truy cập',
+                'quota': 'quota hoặc giới hạn yêu cầu',
+                'model': 'model không khả dụng',
+                'timeout': 'hết thời gian chờ',
+                'network': 'lỗi kết nối mạng',
+                'unavailable': 'dịch vụ không khả dụng',
+            }
+            reason = descriptions.get(command, descriptions['unavailable'])
+            self.intent_service_label.setText(f'Dự phòng: {reason}; kiểm tra Gemini.')
+            try:
+                command = parse_command(text, self._controller.semantic_map)
+            except CommandError as error:
+                self.adapter_error.emit(error.code, str(error))
+                return
+            kind = 'fallback_proposal'
         if kind != 'proposal':
-            self.adapter_error.emit('invalid_command',
-                                    'Không hiểu rõ lệnh hoặc khu vực; vui lòng nói lại.')
-            return
+            if kind != 'fallback_proposal':
+                self.intent_service_label.setText('Gemini: kết quả không hợp lệ.')
+                self.adapter_error.emit('invalid_command',
+                                        'Không hiểu rõ lệnh hoặc khu vực; vui lòng nói lại.')
+                return
+        else:
+            self.intent_service_label.setText('Gemini: phân tích lệnh thành công.')
         source = self._region_names.get(command.source_id, command.source_id or 'vị trí hiện tại')
         destination = self._region_names.get(command.destination_id, command.destination_id)
         response = QMessageBox.question(
             self, 'Xác nhận lệnh',
+            f'{"Bộ lệnh dự phòng" if kind == "fallback_proposal" else "Gemini"}\n'
             f'{command.intent.value}\nTừ: {source}\nĐến: {destination}\nThực hiện?',
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
         if (response == QMessageBox.Yes and not self._shutdown_started
