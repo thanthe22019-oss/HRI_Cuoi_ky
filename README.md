@@ -12,10 +12,31 @@ Dự án mô phỏng robot TurtleBot 4 nhận lệnh tiếng Việt, xác địn
 
 ## Điều kiện tiên quyết
 
-- Ubuntu 22.04, ROS 2 Humble, `colcon`, TurtleBot 4 Simulator và Nav2.
+- Ubuntu 22.04 và kho APT ROS 2 Humble đã được cấu hình; script dưới đây có thể cài ROS 2 Desktop, `colcon`, TurtleBot 4 Simulator và Nav2 từ kho đó.
 - Python 3.10 cùng PyQt5, OpenCV, NumPy, Pillow và PyYAML tương thích ROS.
 - Microphone, webcam và màn hình khi thử trực tiếp; kết nối Internet và Google Gemini API key có quota và quyền dùng model được cấu hình.
 - Các script thiết lập tải thư viện và model MediaPipe; không cần GPU NVIDIA cho Gemini API.
+
+Tại thư mục gốc repository, kiểm tra các package hệ thống, môi trường Python
+cho Gemini/MediaPipe và file model:
+
+```bash
+./scripts/setup_prerequisites.sh --check
+```
+
+Nếu báo thiếu, chạy lệnh sau để tự động cài các package APT còn thiếu và thiết
+lập môi trường giọng nói/cử chỉ khi cần:
+
+```bash
+./scripts/setup_prerequisites.sh --install
+```
+
+Lệnh cài cần Internet và có thể yêu cầu mật khẩu Ubuntu qua `sudo` khi thiếu
+package APT. Script không cấu hình kho APT của ROS hoặc cài driver NVIDIA; nếu
+APT không tìm thấy package `ros-humble-*`, hãy thiết lập kho theo [hướng dẫn
+ROS 2 Humble](https://docs.ros.org/en/humble/Installation/Ubuntu-Install-Debians.html),
+rồi chạy lại. Trên máy đã cài ROS từ source, việc kiểm tra APT có thể vẫn báo
+thiếu package Debian. Microphone, webcam và API key cần được kiểm tra riêng.
 
 Kiểm tra package và thiết bị:
 
@@ -35,9 +56,10 @@ Tại thư mục clone repository:
 source /opt/ros/humble/setup.bash
 colcon build --base-paths . --packages-select tb4_voice_control --symlink-install
 source install/setup.bash
-./scripts/setup_speech_venv.sh
-./scripts/setup_gesture_venv.sh
 ```
+
+Hai script `setup_speech_venv.sh` và `setup_gesture_venv.sh` vẫn có thể chạy
+riêng khi chỉ muốn thiết lập một thành phần.
 
 ## Map Editor
 
