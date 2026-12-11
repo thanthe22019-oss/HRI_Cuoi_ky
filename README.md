@@ -64,7 +64,7 @@ export GEMINI_API_KEY
 
 `config/voice.yaml` cấu hình riêng model phiên âm và `intent_model` phân tích lệnh. Khả dụng của model, quota và độ trễ phụ thuộc tài khoản và dịch vụ. Khi phân tích Gemini không khả dụng, UI báo dự phòng; lệnh theo mẫu vẫn cần xác nhận. Lệnh không rõ hoặc vùng không tồn tại bị từ chối.
 
-## Khởi động Nav2, UI và webcam
+## Chạy mô phỏng: khởi động Nav2, UI và webcam
 
 Sau khi build và export key trong cùng terminal:
 
@@ -83,6 +83,66 @@ Nếu Gazebo/Nav2 đã chạy, dùng `start_nav2:=false`. Chỉ chạy một nod
 source /opt/ros/humble/setup.bash
 ros2 action send_goal /undock irobot_create_msgs/action/Undock '{}'
 ```
+
+### Hiển thị vùng trong RViz (mô phỏng)
+
+Để chạy bản đồ warehouse, RViz và marker cùng lúc trên domain riêng:
+
+```bash
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+unset ROS_DISCOVERY_SERVER ROS_SUPER_CLIENT
+export ROS_DOMAIN_ID=42 ROS_LOCALHOST_ONLY=1
+ros2 launch tb4_voice_control sim_regions.launch.py
+```
+
+Nếu simulation đã chạy trên cùng domain, dùng `start_sim:=false` để mở RViz và
+marker mà không tạo thêm simulation. RViz tự mở mục **Khu vuc** từ cấu hình
+`config/regions.rviz`; không cần thêm MarkerArray thủ công. Đường viền là vùng,
+chữ là tên vùng và mũi tên
+biểu thị vị trí, hướng của goal. Robot được hiển thị bằng RobotModel/TF của RViz.
+Do hạn chế hiển thị chữ có dấu của text marker RViz, nhãn được hiện không dấu;
+tên gốc trong file vùng và UI vẫn giữ nguyên.
+Đây là bản chỉ đọc: node marker không gửi goal hay lệnh vận tốc. Nếu sửa vùng,
+khởi động lại node để nạp lại file; bản thử cần dùng đúng map của file vùng.
+
+## Chạy với robot thật
+
+Launch riêng `real_voice_navigation.launch.py` dùng thời gian thực, không khởi
+động Gazebo hoặc Nav2. Trước khi chạy, kết nối PC với robot, kiểm tra ROS/DDS,
+pin, TF, cảm biến và phương án dừng vật lý. Tắt các launch mô phỏng đang dùng
+cùng ROS domain để tránh kết nối nhầm. Bản này chưa được nghiệm thu trên robot
+thật; thử trước ở khu vực thông thoáng, tốc độ thấp và có người giám sát.
+
+Tạo bản đồ của phòng thật, tạo file vùng riêng tương ứng và kiểm tra các goal
+trước khi chạy. File này phải có vùng `home` nếu dùng giao hàng. Không dùng tọa
+độ vùng warehouse mẫu cho robot thật. Khởi chạy localization và Nav2 riêng
+(hoặc dùng hệ thống đã chạy trong lab); ví dụ với ROS Humble, trong hai terminal:
+
+```bash
+ros2 launch turtlebot4_navigation localization.launch.py map:=/duong/dan/lab_map.yaml
+```
+
+```bash
+ros2 launch turtlebot4_navigation nav2.launch.py
+```
+
+Trong RViz đặt initial pose và kiểm tra Nav2 active. Từ thư mục dự án, nhập API
+key như phần trên rồi chạy ứng dụng với file vùng của bản đồ thật:
+
+```bash
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+ros2 run tb4_voice_control validate_regions /duong/dan/regions_lab.yaml
+ros2 launch tb4_voice_control real_voice_navigation.launch.py \
+  regions_file:=/duong/dan/regions_lab.yaml
+```
+
+Thay các đường dẫn ví dụ bằng file thực tế. Nếu cần thử cử chỉ bằng webcam của
+laptop, thêm `start_gesture:=true gesture_show_window:=true` và chọn
+`gesture_camera_index` phù hợp. Camera OAK-D qua ROS topic và namespace robot
+chưa được triển khai trong launch này. Kiểm tra navigation trên RViz trước;
+không xem cử chỉ hoặc hủy goal qua Wi-Fi là nút dừng khẩn cấp.
 
 ## Demo bằng giọng nói
 
